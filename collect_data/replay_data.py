@@ -16,6 +16,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
+from piper_config import parse_workflow
 from ros_runtime import WallRate
 
 
@@ -151,80 +152,19 @@ def main(args):
         rclpy.try_shutdown()
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--dataset_dir",
-        action="store",
-        type=str,
-        help="Dataset dir.",
-        default="",
-        required=False,
-    )
-    parser.add_argument(
-        "--task_name",
-        action="store",
-        type=str,
-        help="Task name.",
-        default="test",
-        required=False,
-    )
-    parser.add_argument(
-        "--episode_idx",
-        action="store",
-        type=int,
-        help="Episode index.",
-        default=0,
-        required=False,
-    )
-    parser.add_argument(
-        "--replay_mode",
-        action="store",
-        type=str,
-        choices=["joint", "eef"],
-        default="joint",
-        help="Replay using joint commands or end-effector pose commands.",
-        required=False,
-    )
-    parser.add_argument(
-        "--control_arm_left_topic",
-        action="store",
-        type=str,
-        help="control_arm_left_topic",
-        default="/leader/joint_left",
-        required=False,
-    )
-    parser.add_argument(
-        "--control_arm_right_topic",
-        action="store",
-        type=str,
-        help="control_arm_right_topic",
-        default="/leader/joint_right",
-        required=False,
-    )
-    parser.add_argument(
-        "--control_arm_left_pose_topic",
-        action="store",
-        type=str,
-        help="control_arm_left_pose_topic",
-        default="/follower/pos_cmd_left",
-        required=False,
-    )
-    parser.add_argument(
-        "--control_arm_right_pose_topic",
-        action="store",
-        type=str,
-        help="control_arm_right_pose_topic",
-        default="/follower/pos_cmd_right",
-        required=False,
-    )
-    parser.add_argument(
-        "--frame_rate",
-        action="store",
-        type=int,
-        help="frame_rate",
-        default=30,
-        required=False,
-    )
+def get_arguments(argv=None):
+    parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
+    parser.add_argument("--dataset_dir", type=str, help="Dataset directory.")
+    parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
+    parser.add_argument("--episode_idx", type=int, help="Episode index.")
+    parser.add_argument("--frame_rate", type=int, help="Replay rate in Hz.")
+    parser.add_argument("--replay_mode", type=str, choices=["joint", "eef"], help="Replay joints or end-effector poses.")
+    parser.add_argument("--control_arm_left_topic", type=str, help="Left joint command topic.")
+    parser.add_argument("--control_arm_right_topic", type=str, help="Right joint command topic.")
+    parser.add_argument("--control_arm_left_pose_topic", type=str, help="Left end-effector command topic.")
+    parser.add_argument("--control_arm_right_pose_topic", type=str, help="Right end-effector command topic.")
+    return parse_workflow(parser, "replay", argv)
 
-    main(parser.parse_args())
+
+if __name__ == "__main__":
+    main(get_arguments())

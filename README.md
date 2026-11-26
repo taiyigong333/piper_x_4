@@ -1,6 +1,6 @@
 ## piperx 部署
 
-Ubuntu 22.04、ROS 2 Humble 和 pyAgxArm 的安装与操作见 [piperx 使用说明](docs/PIPERX_HUMBLE.md)。工位配置、短测结果和后续验收见 [HANDOFF.md](HANDOFF.md)。下方保留 piper-aio 的上游说明，其中 Noetic、Conda 和 catkin 命令对应原版环境。
+Ubuntu 22.04、ROS 2 Humble 和 pyAgxArm 的安装、配置与操作见 [piperx 使用说明](docs/PIPERX_HUMBLE.md)。工位配置、短测结果和后续验收见 [HANDOFF.md](HANDOFF.md)。下方保留 piper-aio 的上游说明，其中 Noetic、Conda 和 catkin 命令对应原版环境。
 
 <p align="center">
   <h1 align="center">Piper All In One</h1>
@@ -358,10 +358,8 @@ python convert_data/dataset_filter.py --root_dir ~/data/test --std_threshold 5.0
 
 `--root_dir` should point to `{dataset_dir}/{task_name}`. The script analyzes `observations/qpos` and `action`, then reports files with values outside the standard-deviation threshold configured by `--std_threshold`.
 
-Before conversion, edit [`convert_data/convert_to_lerobot.py`](convert_data/convert_to_lerobot.py):
-
-- Set `INSTRUCTION` to the language instruction used for training.
-- Add any rejected HDF5 episode paths to `exclude_files`.
+Set each dataset's `language_instruction` in [`config/tasks.yaml`](config/tasks.yaml). Set the fallback
+instruction, `exclude_files`, and conversion settings in [`config/conversion.yaml`](config/conversion.yaml).
 
 Convert one or more task directories to a LeRobot v2.1 dataset using the feature schema in [`convert_data/features.py`](convert_data/features.py):
 
@@ -390,7 +388,7 @@ Useful options:
 
 ### Run Policy Inference
 
-Policy inference uses task settings from [`inference/task_configs.yaml`](inference/task_configs.yaml) and client code from [`inference/clients.py`](inference/clients.py). Refer to [Configuration Reference](#-configuration-reference) on how to add new tasks and clients.
+Policy inference uses task settings from [`config/tasks.yaml`](config/tasks.yaml) and client code from [`inference/clients.py`](inference/clients.py). Refer to [Configuration Reference](#-configuration-reference) on how to add new tasks and clients.
 
 We provide four inference runners:
 
@@ -425,7 +423,7 @@ python inference/infer_sync.py \
 
 Useful options:
 
-- `--task`: task key from `inference/task_configs.yaml`.
+- `--task`: task key from `config/tasks.yaml`.
 - `--model`: policy client type. Currently `openpi` is supported.
 - `--host`: policy server host.
 - `--port`: policy server port.
@@ -523,7 +521,7 @@ This runner always enables recording. Policy frames are labeled `rollout`, and c
 
 ### Task Configs
 
-Each top-level task in [`inference/task_configs.yaml`](inference/task_configs.yaml) must define:
+Each top-level task in [`config/tasks.yaml`](config/tasks.yaml) must define:
 
 ```yaml
 towel:

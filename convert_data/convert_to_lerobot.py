@@ -13,7 +13,12 @@ from typing import List
 from features import FEATURES
 from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
 
-INSTRUCTION = "Example"
+PROJECT_ROOT = str(Path(__file__).resolve().parents[1])
+if PROJECT_ROOT not in sys.path:
+    sys.path.append(PROJECT_ROOT)
+
+from piper_config import load_config
+
 DEFAULT_COLLECT = "teleop"
 
 
@@ -243,7 +248,26 @@ def main(
     cut_tail: bool = False,
     zero_arm: str = "none",
     collect_label: str | None = None,
+    *,
+    config_path: str | Path | None = None,
 ):
+    settings = load_config("conversion", config_path)
+    tasks = load_config("tasks")
+    instructions = {
+        repo_id: tasks.get(repo_id, {}).get("language_instruction", settings["language_instruction"])
+        for repo_id in repo_ids
+    }
+    if any(not isinstance(value, str) or not value for value in instructions.values()):
+        raise ValueError("language_instruction 应为非空字符串")
+    exclude_files = settings["exclude_files"]
+    if not isinstance(exclude_files, list) or not all(isinstance(path, str) for path in exclude_files):
+        raise ValueError("exclude_files 应为路径字符串列表")
+    writer_options = {key: settings[key] for key in (
+        "fps", "robot_type", "image_writer_processes", "image_writer_threads", "video_backend",
+    )}
+    if type(writer_options["fps"]) is not int or writer_options["fps"] <= 0:
+        raise ValueError("fps 应为正整数")
+
     target_dir = f"{tgt_path}/{save_repoid}"
     error_log_path = Path(f"error_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt")
     if os.path.exists(target_dir):
@@ -258,16 +282,9 @@ def main(
 
     dataset = LeRobotDataset.create(
         repo_id=f"{tgt_path}/{save_repoid}",
-        fps=30,
-        robot_type="agilex",
         features=FEATURES,
-        image_writer_processes=24,
-        image_writer_threads=12,
-        video_backend="torchcodec",
+        **writer_options,
     )
-    exclude_files = [
-        # list of hdf5 files to exclude
-    ]
 
     for repo_id in repo_ids:
         hdf5_source_path = os.path.join(src_path, repo_id)
@@ -319,7 +336,7 @@ def main(
                     )
 
                     for frame in frames:
-                        dataset.add_frame(frame, task=INSTRUCTION)
+                        dataset.add_frame(frame, task=instructions[repo_id])
 
                     with suppress_stderr_on_success():
                         dataset.save_episode()
@@ -381,6 +398,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
+    parser.add_argument("--config", type=Path, help="Override config/conversion.yaml.")
     parser.add_argument(
         "--src_path",
         type=str,
@@ -438,4 +456,5 @@ if __name__ == "__main__":
         cut_tail=args.cut_tail,
         zero_arm=args.zero_arm,
         collect_label=args.collect_label,
+        config_path=args.config,
     )

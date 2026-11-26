@@ -9,6 +9,10 @@
 - 相机驱动使用 RealSense ROS 4.55.1（`8a86cb88a428bdefa204759c899b84adc81606ae`）和本机 librealsense 2.55.1。LeRobot v2.1 转换代码和上游子模块提交 `2b71789` 沿用原版。
 - `piper_x.py` 使用 SDK 公共 getter 解码数据，并检查固定提交中的私有子帧时间戳。更换 SDK 时复核缓存字段名、时间戳和夹爪模式。mode 0 默认只读，显式打开示教服务后恢复原版回零和恢复拖动入口。
 
+## 配置管理
+
+设备、采集、回放、任务和 LeRobot 转换的默认值在项目根目录 [`config/`](config/)。用 `config/local/` 保存不入库的现场改动。原合并 YAML 仍可通过设备启动参数 `config:=` 使用。采集和回放支持在 `tasks.yaml` 按任务覆盖流程默认值，现有命令行参数可继续使用。启用新版时运行 `scripts/setup_humble.sh`，之后修改设备 YAML 只需重启节点。参数和示例见 [配置目录](docs/PIPERX_HUMBLE.md#配置目录)。
+
 ## 工位记录
 
 | 设备 | 当前记录 |

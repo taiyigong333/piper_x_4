@@ -1,0 +1,20 @@
+# arm_defaults 作用于两侧，arms 下的同名字段可按侧覆盖。
+arm_defaults:
+  publish_hz: 200
+  max_frame_age_sec: 0.15
+  max_frame_skew_sec: 0.05
+  joint_speed_percent: 100
+  eef_speed_percent: 50
+  gripper_max_width_m: 0.08
+  gripper_force_n: 1.0
+  enable_timeout_sec: 5.0
+  enable_retry_sec: 0.25
+
+# 当前 CAN 侧别待现场核对。firmware 为空时只读。
+arms:
+  left:
+    can_port: can0
+    firmware: ""
+  right:
+    can_port: can1
+    firmware: ""

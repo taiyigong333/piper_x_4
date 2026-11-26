@@ -1,0 +1,22 @@
+# camera_defaults 作用于每台相机，cameras 下的同名字段可按相机覆盖。
+camera_defaults:
+  profile: "640x480x30"
+  ros_parameters:
+    enable_color: true
+    enable_depth: false
+    depth_module.depth_profile: "640x480x30"
+    enable_infra1: false
+    enable_infra2: false
+    enable_gyro: false
+    enable_accel: false
+
+cameras:
+  front:
+    serial: "263022073726"
+    color_module: rgb_camera
+  left:
+    serial: "262622271729"
+    color_module: depth_module
+  right:
+    serial: ""
+    color_module: depth_module

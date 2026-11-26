@@ -11,23 +11,14 @@ import cv2
 import dm_env
 import numpy as np
 import rospy
-import yaml
 
-TASK_CONFIG_PATH = Path(__file__).with_name("task_configs.yaml")
+PROJECT_ROOT = str(Path(__file__).resolve().parents[1])
+if PROJECT_ROOT not in sys.path:
+    sys.path.append(PROJECT_ROOT)
 
+from piper_config import load_config
 
-# Task Configuration
-
-
-def _load_task_configs():
-    with TASK_CONFIG_PATH.open("r", encoding="utf-8") as file:
-        task_configs = yaml.safe_load(file)
-    if not isinstance(task_configs, dict):
-        raise ValueError(f"Invalid task config format in {TASK_CONFIG_PATH}")
-    return task_configs
-
-
-TASK_CONFIGS = _load_task_configs()
+TASK_CONFIGS = load_config("tasks")
 FIXED_ARM_TARGETS = {"state", "action"}
 
 

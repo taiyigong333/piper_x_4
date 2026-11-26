@@ -1,0 +1,30 @@
+# 字段与 collect_data.py 的命令行选项同名。task_name 留空时由命令行指定。
+task_name: null
+dataset_dir: ""
+episode_idx: 0
+frame_rate: 30
+
+# 原版 HDF5 的图像键按全局、左腕、右腕排列。
+camera_names: [cam_high, cam_left_wrist, cam_right_wrist]
+use_depth_image: false
+img_front_topic: /camera_f/color/image_raw
+img_left_topic: /camera_l/color/image_raw
+img_right_topic: /camera_r/color/image_raw
+img_front_depth_topic: /camera_f/depth/image_raw
+img_left_depth_topic: /camera_l/depth/image_raw
+img_right_depth_topic: /camera_r/depth/image_raw
+
+leader_arm_left_topic: /leader/joint_left
+leader_arm_right_topic: /leader/joint_right
+follower_arm_left_topic: /follower/joint_left
+follower_arm_right_topic: /follower/joint_right
+follower_arm_left_pose_topic: /follower/end_pose_euler_left
+follower_arm_right_pose_topic: /follower/end_pose_euler_right
+
+fix_zero: none
+zero_arm_left_service: /can_left/go_zero_leader_follower
+zero_arm_right_service: /can_right/go_zero_leader_follower
+restore_arm_left_service: /can_left/restore_leader_follower_mode
+restore_arm_right_service: /can_right/restore_leader_follower_mode
+zero_arm_service_timeout: 10.0
+zero_arm_settle_time: 5.0

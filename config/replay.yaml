@@ -1,0 +1,11 @@
+# 字段与 replay_data.py 的命令行选项同名。
+task_name: test
+dataset_dir: ""
+episode_idx: 0
+frame_rate: 30
+replay_mode: joint
+
+control_arm_left_topic: /leader/joint_left
+control_arm_right_topic: /leader/joint_right
+control_arm_left_pose_topic: /follower/pos_cmd_left
+control_arm_right_pose_topic: /follower/pos_cmd_right

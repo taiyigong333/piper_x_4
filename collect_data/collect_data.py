@@ -16,6 +16,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
+from piper_config import parse_workflow
 from ros_operator import RosOperator
 
 
@@ -158,214 +159,37 @@ def save_data(args, timesteps, actions, dataset_path):
     print(f"\033[32m\nSaving: {time.time() - t0:.1f} secs. %s \033[0m\n" % dataset_path)
 
 
-def get_arguments():
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--dataset_dir",
-        action="store",
-        type=str,
-        help="Dataset_dir.",
-        default="",
-        required=False,
-    )
-    parser.add_argument(
-        "--task_name",
-        action="store",
-        type=str,
-        help="Task name.",
-        default="test",
-        required=True,
-    )
-    parser.add_argument(
-        "--episode_idx",
-        action="store",
-        type=int,
-        help="Starting episode index (auto-increments after each save).",
-        default=0,
-        required=False,
-    )
-    parser.add_argument(
-        "--camera_names",
-        nargs="+",
-        help="camera_names",
-        default=["cam_high", "cam_left_wrist", "cam_right_wrist"],
-        required=False,
-    )
-    #  topic name of color image
-    parser.add_argument(
-        "--img_front_topic",
-        action="store",
-        type=str,
-        help="img_front_topic",
-        default="/camera_f/color/image_raw",
-        required=False,
-    )
-    parser.add_argument(
-        "--img_left_topic",
-        action="store",
-        type=str,
-        help="img_left_topic",
-        default="/camera_l/color/image_raw",
-        required=False,
-    )
-    parser.add_argument(
-        "--img_right_topic",
-        action="store",
-        type=str,
-        help="img_right_topic",
-        default="/camera_r/color/image_raw",
-        required=False,
-    )
+def get_arguments(argv=None):
+    parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
+    parser.add_argument("--dataset_dir", type=str, help="Dataset directory.")
+    parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
+    parser.add_argument("--episode_idx", type=int, help="Starting episode index. Use 0 for automatic numbering.")
+    parser.add_argument("--frame_rate", type=int, help="Collection rate in Hz.")
+    parser.add_argument("--camera_names", nargs="+", type=str, help="Image keys in front, left, right order.")
+    parser.add_argument("--use_depth_image", action=argparse.BooleanOptionalAction, help="Record depth images.")
 
-    # topic name of depth image
-    parser.add_argument(
-        "--img_front_depth_topic",
-        action="store",
-        type=str,
-        help="img_front_depth_topic",
-        default="/camera_f/depth/image_raw",
-        required=False,
-    )
-    parser.add_argument(
-        "--img_left_depth_topic",
-        action="store",
-        type=str,
-        help="img_left_depth_topic",
-        default="/camera_l/depth/image_raw",
-        required=False,
-    )
-    parser.add_argument(
-        "--img_right_depth_topic",
-        action="store",
-        type=str,
-        help="img_right_depth_topic",
-        default="/camera_r/depth/image_raw",
-        required=False,
-    )
+    parser.add_argument("--img_front_topic", type=str, help="Front RGB topic.")
+    parser.add_argument("--img_left_topic", type=str, help="Left wrist RGB topic.")
+    parser.add_argument("--img_right_topic", type=str, help="Right wrist RGB topic.")
+    parser.add_argument("--img_front_depth_topic", type=str, help="Front depth topic.")
+    parser.add_argument("--img_left_depth_topic", type=str, help="Left wrist depth topic.")
+    parser.add_argument("--img_right_depth_topic", type=str, help="Right wrist depth topic.")
 
-    # topic name of arm
-    parser.add_argument(
-        "--leader_arm_left_topic",
-        action="store",
-        type=str,
-        help="leader_arm_left_topic",
-        default="/leader/joint_left",
-        required=False,
-    )
-    parser.add_argument(
-        "--leader_arm_right_topic",
-        action="store",
-        type=str,
-        help="leader_arm_right_topic",
-        default="/leader/joint_right",
-        required=False,
-    )
-    parser.add_argument(
-        "--follower_arm_left_topic",
-        action="store",
-        type=str,
-        help="follower_arm_left_topic",
-        default="/follower/joint_left",
-        required=False,
-    )
-    parser.add_argument(
-        "--follower_arm_right_topic",
-        action="store",
-        type=str,
-        help="follower_arm_right_topic",
-        default="/follower/joint_right",
-        required=False,
-    )
-    parser.add_argument(
-        "--follower_arm_left_pose_topic",
-        action="store",
-        type=str,
-        help="follower_arm_left_pose_topic",
-        default="/follower/end_pose_euler_left",
-        required=False,
-    )
-    parser.add_argument(
-        "--follower_arm_right_pose_topic",
-        action="store",
-        type=str,
-        help="follower_arm_right_pose_topic",
-        default="/follower/end_pose_euler_right",
-        required=False,
-    )
-    parser.add_argument(
-        "--fix_zero",
-        choices=["none", "left", "right"],
-        default="none",
-        help="Move selected arm(s) to zero at startup using Piper mode-0 zero services.",
-        required=False,
-    )
-    parser.add_argument(
-        "--zero_arm_left_service",
-        action="store",
-        type=str,
-        help="Service used to move the left leader/follower arm pair to zero.",
-        default="/can_left/go_zero_leader_follower",
-        required=False,
-    )
-    parser.add_argument(
-        "--zero_arm_right_service",
-        action="store",
-        type=str,
-        help="Service used to move the right leader/follower arm pair to zero.",
-        default="/can_right/go_zero_leader_follower",
-        required=False,
-    )
-    parser.add_argument(
-        "--restore_arm_left_service",
-        action="store",
-        type=str,
-        help="Service used to restore the left arm to leader-follower mode.",
-        default="/can_left/restore_leader_follower_mode",
-        required=False,
-    )
-    parser.add_argument(
-        "--restore_arm_right_service",
-        action="store",
-        type=str,
-        help="Service used to restore the right arm to leader-follower mode.",
-        default="/can_right/restore_leader_follower_mode",
-        required=False,
-    )
-    parser.add_argument(
-        "--zero_arm_service_timeout",
-        action="store",
-        type=float,
-        help="Seconds to wait for zero-arm services.",
-        default=10.0,
-        required=False,
-    )
-    parser.add_argument(
-        "--zero_arm_settle_time",
-        action="store",
-        type=float,
-        help="Seconds to wait after zero-arm service calls before recording.",
-        default=5.0,
-        required=False,
-    )
-    # collect depth image
-    parser.add_argument(
-        "--use_depth_image",
-        action="store_true",
-        help="use_depth_image",
-        required=False,
-    )
+    parser.add_argument("--leader_arm_left_topic", type=str, help="Left leader joint topic.")
+    parser.add_argument("--leader_arm_right_topic", type=str, help="Right leader joint topic.")
+    parser.add_argument("--follower_arm_left_topic", type=str, help="Left follower joint topic.")
+    parser.add_argument("--follower_arm_right_topic", type=str, help="Right follower joint topic.")
+    parser.add_argument("--follower_arm_left_pose_topic", type=str, help="Left follower pose topic.")
+    parser.add_argument("--follower_arm_right_pose_topic", type=str, help="Right follower pose topic.")
 
-    parser.add_argument(
-        "--frame_rate",
-        action="store",
-        type=int,
-        help="frame_rate",
-        default=30,
-        required=False,
-    )
-
-    args = parser.parse_args()
-    return args
+    parser.add_argument("--fix_zero", type=str, choices=["none", "left", "right"], help="Arm pair to zero at startup.")
+    parser.add_argument("--zero_arm_left_service", type=str, help="Zero the left arm pair.")
+    parser.add_argument("--zero_arm_right_service", type=str, help="Zero the right arm pair.")
+    parser.add_argument("--restore_arm_left_service", type=str, help="Restore left leader-follower mode.")
+    parser.add_argument("--restore_arm_right_service", type=str, help="Restore right leader-follower mode.")
+    parser.add_argument("--zero_arm_service_timeout", type=float, help="Service timeout in seconds.")
+    parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
+    return parse_workflow(parser, "collection", argv)
 
 
 def get_next_episode_idx(dataset_dir):

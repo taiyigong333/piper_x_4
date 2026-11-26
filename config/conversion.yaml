@@ -1,0 +1,8 @@
+# 数据目录对应 tasks.yaml 的任务名时，优先使用该任务的 language_instruction。
+language_instruction: Example
+exclude_files: []
+fps: 30
+robot_type: agilex
+image_writer_processes: 24
+image_writer_threads: 12
+video_backend: torchcodec

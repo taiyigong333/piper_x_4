@@ -1,7 +1,3 @@
-from pathlib import Path
-
-import yaml
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, OpaqueFunction, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
@@ -9,13 +5,15 @@ from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from piper_config import arm_parameters, load_config
+
 
 def arm_nodes(context):
-    config_path = Path(LaunchConfiguration("config").perform(context)).expanduser()
-    config = yaml.safe_load(config_path.read_text())["arms"]
+    settings = load_config("arms", LaunchConfiguration("config").perform(context))
     side_arg = LaunchConfiguration("side").perform(context)
     sides = ("left", "right") if side_arg == "both" else (side_arg,)
-    if len({config[side]["can_port"] for side in sides}) != len(sides):
+    config = {side: arm_parameters(settings, side) for side in sides}
+    if len({params["can_port"] for params in config.values()}) != len(sides):
         raise ValueError("每侧需要独立的 CAN 接口")
 
     mode = int(LaunchConfiguration("mode").perform(context))
@@ -49,9 +47,8 @@ def arm_nodes(context):
 
 
 def generate_launch_description():
-    config = str(Path(get_package_share_directory("piper")) / "config" / "piperx.yaml")
     return LaunchDescription([
-        DeclareLaunchArgument("config", default_value=config),
+        DeclareLaunchArgument("config", default_value="", description="覆盖默认 arms.yaml"),
         DeclareLaunchArgument("side", default_value="both", choices=["left", "right", "both"]),
         DeclareLaunchArgument("mode", default_value="0", choices=["0", "1"]),
         DeclareLaunchArgument("auto_enable", default_value="false", choices=["false", "true"]),

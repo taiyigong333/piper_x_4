@@ -221,4 +221,5 @@ CATKIN_IGNORE
 /piper_ws/install/
 /piper_ws/log/
 /datasets/
-/config/piperx.local.yaml
+/config/local/
+/piperx.local.yaml

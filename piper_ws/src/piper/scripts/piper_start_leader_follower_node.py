@@ -13,6 +13,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 
+from piper_config import arm_parameters, load_config
 from piper_x import PiperX
 
 
@@ -35,22 +36,21 @@ def quaternion_from_rpy(roll, pitch, yaw):
 class PiperNode(Node):
     def __init__(self):
         super().__init__("piper_start_all_node")
-        self.declare_parameters("", [
-            ("side", "left"), ("can_port", "can_left"), ("firmware", ""),
-            ("mode", 0), ("auto_enable", False), ("allow_teleop_services", False),
-            ("publish_hz", 200), ("max_frame_age_sec", 0.15), ("max_frame_skew_sec", 0.05),
-            ("joint_speed_percent", 100), ("eef_speed_percent", 50),
+        operational = self.declare_parameters("", [
+            ("side", "left"), ("mode", 0), ("auto_enable", False), ("allow_teleop_services", False),
         ])
-        params = {name: self.get_parameter(name).value for name in (
-            "side", "can_port", "firmware", "mode", "auto_enable", "allow_teleop_services",
-            "publish_hz", "max_frame_age_sec", "max_frame_skew_sec",
-            "joint_speed_percent", "eef_speed_percent",
-        )}
+        params = {param.name: param.value for param in operational}
+        if params["side"] not in ("left", "right"):
+            raise ValueError("side 必须为 left 或 right")
+        # 直接运行节点也从项目 YAML 取默认值，launch 可传入已合并的逐侧覆盖。
+        defaults = arm_parameters(load_config("arms"), params["side"])
+        hardware = self.declare_parameters("", list(defaults.items()))
+        params.update({param.name: param.value for param in hardware})
         side, channel, firmware = params["side"], params["can_port"], params["firmware"]
         self.mode = params["mode"]
         services = params["allow_teleop_services"]
-        if side not in ("left", "right") or self.mode not in (0, 1):
-            raise ValueError("side 必须为 left 或 right，mode 必须为 0 或 1")
+        if self.mode not in (0, 1):
+            raise ValueError("mode 必须为 0 或 1")
         if (self.mode == 1 or services) and not firmware:
             raise ValueError("控制功能需要已核实的 firmware")
         if params["publish_hz"] <= 0:
@@ -58,6 +58,15 @@ class PiperNode(Node):
         self.speed = {"j": params["joint_speed_percent"], "p": params["eef_speed_percent"]}
         if any(not 0 <= speed <= 100 for speed in self.speed.values()):
             raise ValueError("速度百分比必须在 0 至 100 之间")
+
+        self.gripper_max_width = params["gripper_max_width_m"]
+        self.gripper_force = params["gripper_force_n"]
+        self.enable_timeout = params["enable_timeout_sec"]
+        self.enable_retry = params["enable_retry_sec"]
+        if not (self.gripper_max_width > 0 and self.gripper_force >= 0):
+            raise ValueError("夹爪最大开口应大于零，夹持力应大于或等于零")
+        if not 0 < self.enable_retry <= self.enable_timeout:
+            raise ValueError("要求 0 < enable_retry_sec <= enable_timeout_sec")
 
         self.arm = PiperX(channel, firmware, params["max_frame_age_sec"], params["max_frame_skew_sec"])
         self.robot = self.arm.robot
@@ -167,7 +176,7 @@ class PiperNode(Node):
 
     def _request_enable(self):
         now = time.monotonic()
-        self.enable_deadline = now + 5.0
+        self.enable_deadline = now + self.enable_timeout
         self.next_enable_request = now
 
     def _poll_enable(self):
@@ -178,12 +187,12 @@ class PiperNode(Node):
             return
         if now < self.next_enable_request:
             return
-        self.next_enable_request = now + 0.25
+        self.next_enable_request = now + self.enable_retry
         self.robot.enable()
         grip = self.gripper.get_gripper_status()
         if self.robot.get_joint_enable_status() and self.arm.fresh(grip) and grip.msg.mode == "width":
             self.gripper.reset_gripper()
-            self.gripper.move_gripper_m(0.0, 1.0)
+            self.gripper.move_gripper_m(0.0, self.gripper_force)
             self.enabled = True
             self.enable_deadline = None
 
@@ -210,7 +219,7 @@ class PiperNode(Node):
                 self.motion_mode = mode
             move = self.robot.move_j if mode == "j" else self.robot.move_p
             move(values[:6])
-            self.gripper.move_gripper_m(min(0.08, max(0.0, values[6])), 1.0)
+            self.gripper.move_gripper_m(min(self.gripper_max_width, max(0.0, values[6])), self.gripper_force)
         except (ValueError, RuntimeError, OSError) as exc:
             self.get_logger().error(f"回放指令失败：{exc}", throttle_duration_sec=1.0)
 

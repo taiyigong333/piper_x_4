@@ -1,0 +1,134 @@
+"""加载项目配置，供启动文件、录制脚本和回放脚本共用。"""
+
+import math
+import os
+from argparse import Namespace
+from pathlib import Path
+
+import yaml
+
+
+def config_directory():
+    override = os.environ.get("PIPER_CONFIG_DIR")
+    if override:
+        return Path(override).expanduser()
+    source_dir = Path(__file__).resolve().parent / "config"
+    if source_dir.is_dir():
+        return source_dir
+    # 直接使用 ros2 launch 时，从已安装的 ROS 包读取默认配置。
+    from ament_index_python.packages import get_package_share_directory
+
+    return Path(get_package_share_directory("piper")) / "config"
+
+
+def merge_config(base, override):
+    """递归覆盖字典，列表和标量整体替换。"""
+    merged = dict(base)
+    for key, value in override.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = merge_config(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def read_mapping(path):
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = yaml.safe_load(stream)
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"无法读取配置 {path}\n{exc}") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} 应为 YAML 字典")
+    return data
+
+
+def load_config(name, explicit_path=None):
+    directory = config_directory()
+    base = read_mapping(directory / f"{name}.yaml")
+    local = directory / "local" / f"{name}.yaml"
+    if local.is_file():
+        base = merge_config(base, read_mapping(local))
+    if explicit_path:
+        base = merge_config(base, read_mapping(Path(explicit_path).expanduser()))
+    return base
+
+
+def arm_parameters(settings, side):
+    values = merge_config(settings["arm_defaults"], settings["arms"][side])
+    float_fields = {
+        "max_frame_age_sec", "max_frame_skew_sec", "gripper_max_width_m",
+        "gripper_force_n", "enable_timeout_sec", "enable_retry_sec",
+    }
+    integer_fields = {"publish_hz", "joint_speed_percent", "eef_speed_percent"}
+    string_fields = {"can_port", "firmware"}
+    fields = float_fields | integer_fields | string_fields
+    if values.keys() != fields:
+        missing = fields - values.keys()
+        unknown = values.keys() - fields
+        raise ValueError(f"{side} 参数缺少 {sorted(missing)}，未知字段 {sorted(map(str, unknown))}")
+    for key in float_fields:
+        value = values[key]
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError(f"{side}.{key} 应为有限数值")
+        # ROS 2 要求覆盖值与声明类型一致。
+        values[key] = float(value)
+    for key in integer_fields:
+        if type(values[key]) is not int:
+            raise ValueError(f"{side}.{key} 应为整数")
+    for key in string_fields:
+        if not isinstance(values[key], str):
+            raise ValueError(f"{side}.{key} 应为字符串")
+    return values
+
+
+def _validate_value(action, value):
+    if action.nargs == "+":
+        if not isinstance(value, list) or not value or not all(isinstance(item, str) for item in value):
+            raise ValueError(f"{action.dest} 应为非空字符串列表")
+        return
+    expected = action.type or bool
+    # YAML 的整数可以用作允许小数的选项，但布尔值没有数值含义。
+    if expected is float:
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError(f"{action.dest} 应为有限数值")
+    elif type(value) is not expected:
+        raise ValueError(f"{action.dest} 应为 {expected.__name__}")
+    if action.choices is not None and value not in action.choices:
+        raise ValueError(f"{action.dest} 应为 {', '.join(action.choices)} 之一")
+
+
+def parse_workflow(parser, workflow, argv=None):
+    parser.add_argument("--config", type=Path, help=f"覆盖默认 {workflow}.yaml 的配置文件")
+    explicit = vars(parser.parse_args(argv))
+    try:
+        options = load_config(workflow, explicit.pop("config", None))
+        task_name = explicit.get("task_name", options.get("task_name"))
+        if not isinstance(task_name, str):
+            raise ValueError("请用 --task_name 或在流程 YAML 中指定任务名")
+        task = load_config("tasks").get(task_name, {})
+        if not isinstance(task, dict):
+            raise ValueError(f"任务 {task_name} 应为 YAML 字典")
+        profile = task.get(workflow, {})
+        if not isinstance(profile, dict) or "task_name" in profile:
+            raise ValueError(f"任务 {task_name} 的 {workflow} 配置应为 YAML 字典，任务名由任务键指定")
+        options.update(profile)
+        options.update(explicit)
+        # 复用命令行声明检查 YAML，避免维护两套类型和选项列表。
+        actions = {action.dest: action for action in parser._actions if action.dest not in {"help", "config"}}
+        unknown = options.keys() - actions.keys()
+        if unknown:
+            raise ValueError(f"{workflow} 有未知字段 {', '.join(sorted(map(str, unknown)))}")
+        for key, value in options.items():
+            _validate_value(actions[key], value)
+        missing = actions.keys() - options.keys()
+        if missing:
+            raise ValueError(f"{workflow} 缺少字段 {', '.join(sorted(missing))}")
+        if options["frame_rate"] <= 0:
+            raise ValueError("frame_rate 应大于零")
+    except ValueError as exc:
+        parser.error(str(exc))
+    return Namespace(**options)
