@@ -1,0 +1,15 @@
+# CAN 侧别和固件档位待逐台确认。未填 firmware 时，仅读取各档位共用的反馈帧。
+arms:
+  left:
+    can_port: can0
+    firmware: ""
+  right:
+    can_port: can1
+    firmware: ""
+cameras:
+  front:
+    serial: "263022073726"
+  left:
+    serial: "262622271729"
+  right:
+    serial: ""

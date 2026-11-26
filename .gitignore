@@ -214,3 +214,11 @@ build
 CATKIN_IGNORE
 
 .DS_Store
+# 本地 ROS 2 依赖和工作区
+/.deps/
+/.venv/
+/piper_ws/build/
+/piper_ws/install/
+/piper_ws/log/
+/datasets/
+/config/piperx.local.yaml

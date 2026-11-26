@@ -1,14 +1,19 @@
 from collections import deque
 import threading
+import time
 
 import cv2
 import dm_env
 import numpy as np
-import rospy
+import rclpy
 from cv_bridge import CvBridge
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from piper_msgs.msg import PosCmd
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Bool, Header, Int32, String
+
+from ros_runtime import BackgroundExecutor, WallRate
 
 
 class RosOperator:
@@ -40,6 +45,11 @@ class RosOperator:
 
         self._init_queues()
         self.init_ros()
+        self.executor = BackgroundExecutor(self.node)
+
+    def close(self):
+        self.executor.close()
+        self.node.destroy_node()
 
     def _queue_attribute_names(self):
         queue_names = [
@@ -86,7 +96,7 @@ class RosOperator:
 
     def _init_queues(self):
         for attr_name in self._queue_attribute_names():
-            setattr(self, attr_name, deque())
+            setattr(self, attr_name, deque(maxlen=self.queue_size_limit))
 
     def init(self):
         self.reset()
@@ -94,27 +104,25 @@ class RosOperator:
     def reset(self):
         self._init_queues()
 
-    def _append_to_queue(self, queue, msg):
-        if len(queue) >= self.queue_size_limit:
-            queue.popleft()
-        queue.append(msg)
-
     def _make_queue_callback(self, attr_name, stamp_now=False):
         def _callback(msg):
             queue = getattr(self, attr_name)
-            data = (rospy.Time.now(), msg) if stamp_now else msg
-            self._append_to_queue(queue, data)
+            data = (self.node.get_clock().now().nanoseconds, msg) if stamp_now else msg
+            queue.append(data)
 
         return _callback
 
     def _register_subscribers(self, subscriber_specs):
         for topic, msg_type, callback in subscriber_specs:
-            rospy.Subscriber(topic, msg_type, callback, queue_size=1000, tcp_nodelay=True)
+            # RealSense 的传感器话题允许 best-effort 发布端。
+            qos = qos_profile_sensor_data if msg_type is Image else 1000
+            self.node.create_subscription(msg_type, topic, callback, qos)
 
     def _get_msg_stamp(self, msg):
         if isinstance(msg, tuple):
-            return msg[0].to_sec()
-        return msg.header.stamp.to_sec()
+            return msg[0] * 1e-9
+        stamp = msg.header.stamp
+        return stamp.sec + stamp.nanosec * 1e-9
 
     def _format_sync_failure(self, stream_map, frame_time=None):
         missing_streams = []
@@ -440,7 +448,7 @@ class RosOperator:
 
     def init_ros(self):
         node_name = "record_episodes" if self.mode == "collection" else "joint_state_publisher"
-        rospy.init_node(node_name, anonymous=True)
+        self.node = Node(node_name)
 
         subscriber_specs = [
             (self.args.img_front_topic, Image, self._make_queue_callback("front_image_queue")),
@@ -503,35 +511,35 @@ class RosOperator:
         if self.mode in {"inference", "dagger"}:
             left_cmd_topic = getattr(self.args, "follower_cmd_left_topic", self.args.leader_arm_left_topic)
             right_cmd_topic = getattr(self.args, "follower_cmd_right_topic", self.args.leader_arm_right_topic)
-            self.follower_arm_left_publisher = rospy.Publisher(left_cmd_topic, JointState, queue_size=10)
-            self.follower_arm_right_publisher = rospy.Publisher(right_cmd_topic, JointState, queue_size=10)
-            self.follower_arm_left_pose_publisher = rospy.Publisher(self.args.pos_cmd_left_topic, PosCmd, queue_size=10)
-            self.follower_arm_right_pose_publisher = rospy.Publisher(self.args.pos_cmd_right_topic, PosCmd, queue_size=10)
+            self.follower_arm_left_publisher = self.node.create_publisher(JointState, left_cmd_topic, 10)
+            self.follower_arm_right_publisher = self.node.create_publisher(JointState, right_cmd_topic, 10)
+            self.follower_arm_left_pose_publisher = self.node.create_publisher(PosCmd, self.args.pos_cmd_left_topic, 10)
+            self.follower_arm_right_pose_publisher = self.node.create_publisher(PosCmd, self.args.pos_cmd_right_topic, 10)
 
             if self.is_dagger:
-                self._teach_enable_left_pub = rospy.Publisher(
-                    getattr(self.args, "teach_leader_enable_left_topic", "/teach/leader_enable_left"), Bool, queue_size=10
+                self._teach_enable_left_pub = self.node.create_publisher(
+                    Bool, getattr(self.args, "teach_leader_enable_left_topic", "/teach/leader_enable_left"), 10
                 )
-                self._teach_enable_right_pub = rospy.Publisher(
-                    getattr(self.args, "teach_leader_enable_right_topic", "/teach/leader_enable_right"), Bool, queue_size=10
+                self._teach_enable_right_pub = self.node.create_publisher(
+                    Bool, getattr(self.args, "teach_leader_enable_right_topic", "/teach/leader_enable_right"), 10
                 )
-                self._teach_config_left_pub = rospy.Publisher(
-                    getattr(self.args, "teach_leader_config_left_topic", "/teach/leader_config_left"), String, queue_size=10
+                self._teach_config_left_pub = self.node.create_publisher(
+                    String, getattr(self.args, "teach_leader_config_left_topic", "/teach/leader_config_left"), 10
                 )
-                self._teach_config_right_pub = rospy.Publisher(
-                    getattr(self.args, "teach_leader_config_right_topic", "/teach/leader_config_right"), String, queue_size=10
+                self._teach_config_right_pub = self.node.create_publisher(
+                    String, getattr(self.args, "teach_leader_config_right_topic", "/teach/leader_config_right"), 10
                 )
-                self._teach_mode_left_pub = rospy.Publisher(
-                    getattr(self.args, "teach_leader_mode_left_topic", "/teach/teach_mode_left"), Int32, queue_size=10
+                self._teach_mode_left_pub = self.node.create_publisher(
+                    Int32, getattr(self.args, "teach_leader_mode_left_topic", "/teach/teach_mode_left"), 10
                 )
-                self._teach_mode_right_pub = rospy.Publisher(
-                    getattr(self.args, "teach_leader_mode_right_topic", "/teach/teach_mode_right"), Int32, queue_size=10
+                self._teach_mode_right_pub = self.node.create_publisher(
+                    Int32, getattr(self.args, "teach_leader_mode_right_topic", "/teach/teach_mode_right"), 10
                 )
-                self._leader_cmd_left_pub = rospy.Publisher(
-                    getattr(self.args, "leader_cmd_left_topic", "/leader_cmd/joint_left"), JointState, queue_size=10
+                self._leader_cmd_left_pub = self.node.create_publisher(
+                    JointState, getattr(self.args, "leader_cmd_left_topic", "/leader_cmd/joint_left"), 10
                 )
-                self._leader_cmd_right_pub = rospy.Publisher(
-                    getattr(self.args, "leader_cmd_right_topic", "/leader_cmd/joint_right"), JointState, queue_size=10
+                self._leader_cmd_right_pub = self.node.create_publisher(
+                    JointState, getattr(self.args, "leader_cmd_right_topic", "/leader_cmd/joint_right"), 10
                 )
 
     def process(self, keyboard_handler):
@@ -544,13 +552,13 @@ class RosOperator:
         actions = []
         count = 0
 
-        rate = rospy.Rate(self.args.frame_rate)
+        rate = WallRate(self.args.frame_rate)
         last_warning = None
 
         print("\n\033[36m=== Recording started ===\033[0m")
         print("\033[33mPress SPACE to stop recording, then 's' to save or 'q' to discard\033[0m\n")
 
-        while not rospy.is_shutdown():
+        while rclpy.ok():
             key = keyboard_handler.get_key()
             if key == " ":
                 print(
@@ -667,8 +675,8 @@ class RosOperator:
             )
             actions.append(action)
             print("Frame data: ", count)
-            if rospy.is_shutdown():
-                exit(-1)
+            if not rclpy.ok():
+                break
             rate.sleep()
 
         print("len(timesteps): ", len(timesteps))
@@ -678,7 +686,7 @@ class RosOperator:
     def _make_joint_state(self, joint_positions):
         joint_state_msg = JointState()
         joint_state_msg.header = Header()
-        joint_state_msg.header.stamp = rospy.Time.now()
+        joint_state_msg.header.stamp = self.node.get_clock().now().to_msg()
         joint_state_msg.name = ["joint0", "joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
         joint_state_msg.position = list(joint_positions)
         joint_state_msg.velocity = [0.0] * 7
@@ -729,10 +737,10 @@ class RosOperator:
         self.follower_arm_right_pose_publisher.publish(pose_msg)
 
     def follower_arm_publish_continuous(self, left_joint_positions, right_joint_positions):
-        rate = rospy.Rate(self.args.publish_rate)
+        rate = WallRate(self.args.publish_rate)
         current_left_arm = None
         current_right_arm = None
-        while not rospy.is_shutdown():
+        while rclpy.ok():
             if len(self.follower_left_arm_queue) != 0:
                 current_left_arm = list(self.follower_left_arm_queue[-1].position)
             if len(self.follower_right_arm_queue) != 0:
@@ -750,7 +758,7 @@ class RosOperator:
         ]
         moving = True
         step = 0
-        while moving and not rospy.is_shutdown():
+        while moving and rclpy.ok():
             if self.follower_arm_publish_lock.acquire(False):
                 return
             left_diff = [abs(left_joint_positions[i] - current_left_arm[i]) for i in range(len(left_joint_positions))]
@@ -781,7 +789,7 @@ class RosOperator:
         for _ in range(repeat_count):
             left_publisher.publish(msg)
             right_publisher.publish(msg)
-            rospy.sleep(self.teach_publish_interval)
+            time.sleep(self.teach_publish_interval)
 
     def _publish_teach_enable(self, enabled):
         self._publish_repeated_pair(self._teach_enable_left_pub, self._teach_enable_right_pub, Bool(data=enabled))
@@ -793,9 +801,9 @@ class RosOperator:
         self._publish_repeated_pair(self._teach_mode_left_pub, self._teach_mode_right_pub, Int32(data=teach_mode))
 
     def _publish_leader_targets_for_duration(self, left_positions, right_positions):
-        rate = rospy.Rate(self.default_leader_move_rate_hz)
-        end_time = rospy.Time.now().to_sec() + self.default_leader_move_duration
-        while not rospy.is_shutdown() and rospy.Time.now().to_sec() < end_time:
+        rate = WallRate(self.default_leader_move_rate_hz)
+        end_time = (self.node.get_clock().now().nanoseconds * 1e-9) + self.default_leader_move_duration
+        while rclpy.ok() and (self.node.get_clock().now().nanoseconds * 1e-9) < end_time:
             self.leader_arm_publish(left_positions, right_positions)
             rate.sleep()
 
@@ -804,12 +812,12 @@ class RosOperator:
         if not self.is_dagger:
             return True
         self._publish_teach_mode(0)
-        rospy.sleep(self.teach_mode_settle_time)
+        time.sleep(self.teach_mode_settle_time)
         self._publish_teach_config("follower")
-        rospy.sleep(self.teach_config_settle_time)
+        time.sleep(self.teach_config_settle_time)
         self._publish_teach_enable(True)
-        rospy.sleep(self.teach_config_settle_time)
-        rospy.loginfo("DAgger: leader arms are in CAN-control mode")
+        time.sleep(self.teach_config_settle_time)
+        self.node.get_logger().info("DAgger: leader arms are in CAN-control mode")
         return True
 
     def set_leaders_drag_teach(self):
@@ -817,27 +825,27 @@ class RosOperator:
         if not self.is_dagger:
             return True
         self._publish_teach_enable(True)
-        rospy.sleep(self.teach_mode_settle_time)
+        time.sleep(self.teach_mode_settle_time)
         self._publish_teach_config("leader")
-        rospy.sleep(self.teach_config_settle_time)
+        time.sleep(self.teach_config_settle_time)
         self._publish_teach_mode(1)
-        rospy.sleep(self.teach_mode_settle_time)
-        rospy.loginfo("DAgger: leader arms are in drag-teach mode")
+        time.sleep(self.teach_mode_settle_time)
+        self.node.get_logger().info("DAgger: leader arms are in drag-teach mode")
         return True
 
     def move_leaders_to_pose(self, left_positions, right_positions, description):
         """Move DAgger leader arms to a target pose after entering CAN-control mode."""
         if self._leader_cmd_left_pub is None or self._leader_cmd_right_pub is None:
-            rospy.logwarn("DAgger: leader command publishers are not available; skipping leader move")
+            self.node.get_logger().warning("DAgger: leader command publishers are not available; skipping leader move")
             return False
         self.set_leaders_can_control()
-        rospy.loginfo("DAgger: moving leader arms to %s", description)
+        self.node.get_logger().info(f"DAgger: moving leader arms to {description}")
         self._publish_leader_targets_for_duration(left_positions, right_positions)
         return True
 
     def move_arms_to_initial_pose(self, left_positions, right_positions):
         """Move both leader and follower arms back to the task initial pose."""
-        rospy.loginfo("DAgger: moving leader and follower arms to task initial pose")
+        self.node.get_logger().info("DAgger: moving leader and follower arms to task initial pose")
         leader_ok = True
         if self.is_dagger:
             leader_ok = self.move_leaders_to_pose(
@@ -850,7 +858,7 @@ class RosOperator:
 
     def move_leaders_to_follower_pose(self):
         if len(self.follower_left_arm_queue) == 0 or len(self.follower_right_arm_queue) == 0:
-            rospy.logerr("DAgger: cannot sync leader arms, follower arm queues are empty")
+            self.node.get_logger().error("DAgger: cannot sync leader arms, follower arm queues are empty")
             return False
         left_positions = list(self.follower_left_arm_queue[-1].position)
         right_positions = list(self.follower_right_arm_queue[-1].position)
@@ -870,15 +878,15 @@ class RosOperator:
     def exit_dagger_mode(self):
         """Return 4CAN leader arms to CAN-control mode so inference can resume."""
         self.set_leaders_can_control()
-        rospy.loginfo("DAgger: leader arms are back in CAN-control mode")
+        self.node.get_logger().info("DAgger: leader arms are back in CAN-control mode")
         return True
 
 
 def get_ros_observation(args, ros_operator):
-    rate = rospy.Rate(args.publish_rate)
+    rate = WallRate(args.publish_rate)
     print_flag = True
 
-    while not rospy.is_shutdown():
+    while rclpy.ok():
         result = ros_operator.get_inference_frame()
         success, frame_or_error = result
         if not success:
@@ -912,10 +920,10 @@ def get_ros_observation(args, ros_operator):
 
 
 def get_latest_ros_observation(args, ros_operator):
-    rate = rospy.Rate(args.publish_rate)
+    rate = WallRate(args.publish_rate)
     print_flag = True
 
-    while not rospy.is_shutdown():
+    while rclpy.ok():
         success, frame_or_error = ros_operator.get_latest_inference_frame()
         if not success:
             if print_flag:

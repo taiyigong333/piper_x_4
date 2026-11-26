@@ -6,9 +6,10 @@ import sys
 import termios
 import time
 import tty
+from threading import Event
 
 import h5py
-import rospy
+import rclpy
 from std_srvs.srv import Trigger
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,32 +43,48 @@ class KeyboardHandler:
 
     def wait_for_key(self, valid_keys):
         """Wait for a specific key from valid_keys list (blocking)."""
-        while True:
+        while rclpy.ok():
             if select.select([sys.stdin], [], [], 0.1)[0]:
                 key = sys.stdin.read(1)
                 if key in valid_keys:
                     return key
+        raise KeyboardInterrupt
 
 
-def call_trigger_service(service_name, timeout):
+def call_trigger_service(node, service_name, timeout):
     print(f"\033[33mCalling {service_name}...\033[0m")
-    rospy.wait_for_service(service_name, timeout=timeout)
-    response = rospy.ServiceProxy(service_name, Trigger)()
+    client = node.create_client(Trigger, service_name)
+    try:
+        if not client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError(f"服务不可用：{service_name}")
+        # 订阅执行器会处理响应，键盘主线程无需再次 spin 同一个节点。
+        finished = Event()
+        future = client.call_async(Trigger.Request())
+        future.add_done_callback(lambda _: finished.set())
+        deadline = time.monotonic() + timeout
+        while not finished.wait(0.1):
+            if not rclpy.ok():
+                raise KeyboardInterrupt
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"服务响应超时：{service_name}")
+        response = future.result()
+    finally:
+        node.destroy_client(client)
     if not response.success:
         raise RuntimeError(f"{service_name} failed: {response.message}")
     print(f"\033[32m{service_name} succeeded: {response.message}\033[0m")
 
 
-def configure_zero_mode(args):
+def configure_zero_mode(args, node):
     if args.fix_zero != "left":
-        call_trigger_service(args.restore_arm_left_service, args.zero_arm_service_timeout)
+        call_trigger_service(node, args.restore_arm_left_service, args.zero_arm_service_timeout)
     if args.fix_zero != "right":
-        call_trigger_service(args.restore_arm_right_service, args.zero_arm_service_timeout)
+        call_trigger_service(node, args.restore_arm_right_service, args.zero_arm_service_timeout)
     if args.fix_zero == "none":
         return
 
     service_name = args.zero_arm_left_service if args.fix_zero == "left" else args.zero_arm_right_service
-    call_trigger_service(service_name, args.zero_arm_service_timeout)
+    call_trigger_service(node, service_name, args.zero_arm_service_timeout)
     if args.zero_arm_settle_time > 0:
         print(f"\033[33mWaiting {args.zero_arm_settle_time:.1f}s for zero position to settle...\033[0m")
         time.sleep(args.zero_arm_settle_time)
@@ -128,11 +145,11 @@ def save_data(args, timesteps, actions, dataset_path):
                     chunks=(1, 480, 640),
                 )
 
-        _ = obs.create_dataset("qpos", (data_size, 14))
-        _ = obs.create_dataset("qvel", (data_size, 14))
-        _ = obs.create_dataset("effort", (data_size, 14))
-        _ = obs.create_dataset("eef_pose", (data_size, 14))
-        _ = root.create_dataset("action", (data_size, 14))
+        _ = obs.create_dataset("qpos", (data_size, 14), dtype="f4")
+        _ = obs.create_dataset("qvel", (data_size, 14), dtype="f4")
+        _ = obs.create_dataset("effort", (data_size, 14), dtype="f4")
+        _ = obs.create_dataset("eef_pose", (data_size, 14), dtype="f4")
+        _ = root.create_dataset("action", (data_size, 14), dtype="f4")
         _ = root.create_dataset("collect", (data_size,), dtype=h5py.string_dtype(encoding="utf-8"))
 
         # data_dict write into h5py.File
@@ -372,8 +389,6 @@ def main():
     args = get_arguments()
     if len(args.camera_names) != 3:
         raise ValueError("--camera_names must contain exactly 3 names for front/left/right cameras.")
-    ros_operator = RosOperator(args, mode="collection")
-    configure_zero_mode(args)
     dataset_dir = os.path.join(args.dataset_dir, args.task_name)
 
     # Create dataset directory if it doesn't exist
@@ -382,7 +397,6 @@ def main():
 
     # Initialize keyboard handler
     keyboard_handler = KeyboardHandler()
-    keyboard_handler.setup()
 
     # Start with provided episode_idx or find next available
     if args.episode_idx == 0:
@@ -391,7 +405,12 @@ def main():
     else:
         current_episode_idx = args.episode_idx
 
+    rclpy.init()
+    ros_operator = None
     try:
+        ros_operator = RosOperator(args, mode="collection")
+        configure_zero_mode(args, ros_operator.node)
+        keyboard_handler.setup()
         print("\n\033[32m========================================\033[0m")
         print("\033[32m   Continuous Data Collection Started   \033[0m")
         print("\033[32m========================================\033[0m")
@@ -402,7 +421,7 @@ def main():
         print("  - Press Ctrl+C to exit the program")
         print("\033[32m========================================\033[0m\n")
 
-        while not rospy.is_shutdown():
+        while rclpy.ok():
             print(f"\n\033[36m>>> Episode {current_episode_idx} ready <<<\033[0m")
             print("\033[33mPress ENTER to start recording...\033[0m", end="", flush=True)
 
@@ -435,6 +454,9 @@ def main():
         print("\n\033[33m\nExiting data collection...\033[0m")
     finally:
         keyboard_handler.cleanup()
+        if ros_operator is not None:
+            ros_operator.close()
+        rclpy.try_shutdown()
         print("\033[32mData collection ended.\033[0m")
 
 

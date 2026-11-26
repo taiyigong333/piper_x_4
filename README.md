@@ -1,3 +1,7 @@
+## piperx 部署
+
+Ubuntu 22.04、ROS 2 Humble 和 pyAgxArm 的安装与操作见 [piperx 使用说明](docs/PIPERX_HUMBLE.md)。工位配置、短测结果和后续验收见 [HANDOFF.md](HANDOFF.md)。下方保留 piper-aio 的上游说明，其中 Noetic、Conda 和 catkin 命令对应原版环境。
+
 <p align="center">
   <h1 align="center">Piper All In One</h1>
 </p>

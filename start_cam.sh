@@ -1,7 +1,4 @@
-#!/bin/bash
-
-set -e
-
-eval "$(conda shell.bash hook)"
-conda activate piperaio
-exec roslaunch realsense2_camera multi_camera.launch
+#!/usr/bin/env bash
+set -eo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scripts/ros_env.sh"
+exec ros2 launch piper start_cam.launch.py "$@"

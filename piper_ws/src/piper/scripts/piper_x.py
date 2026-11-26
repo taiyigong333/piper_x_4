@@ -1,0 +1,77 @@
+"""将固定版本 pyAgxArm 的反馈转换为 piper-aio 使用的数据。"""
+
+import time
+
+from pyAgxArm import AgxArmFactory, ArmModel, PiperFW, create_agx_arm_config
+
+
+class PiperX:
+    firmware_profiles = {PiperFW.DEFAULT, PiperFW.V183, PiperFW.V188, PiperFW.V189}
+    follower_groups = ("joint_12", "joint_34", "joint_56")
+    leader_groups = ("leader_joint_12", "leader_joint_34", "leader_joint_56")
+    pose_groups = ("end_pose_xy", "end_pose_zrx", "end_pose_ryrz")
+
+    def __init__(self, channel, firmware, max_age, max_skew):
+        if firmware and firmware not in self.firmware_profiles:
+            raise ValueError(f"无效的 Piper 固件档位 {firmware!r}")
+        if not 0.0 < max_skew <= max_age:
+            raise ValueError("要求 0 < max_frame_skew_sec <= max_frame_age_sec")
+        self.max_age = max_age
+        self.max_skew = max_skew
+        self.robot = AgxArmFactory.create_arm(create_agx_arm_config(
+            robot=ArmModel.PIPER_X,
+            firmeware_version=firmware or PiperFW.DEFAULT,
+            channel=channel,
+            interface="socketcan",
+            bitrate=1_000_000,
+        ))
+        self.gripper = self.robot.init_effector(self.robot.OPTIONS.EFFECTOR.AGX_GRIPPER)
+
+    def fresh(self, message):
+        return message is not None and 0 <= time.time() - message.timestamp <= self.max_age
+
+    def _group_stamps(self, groups):
+        # SDK 公共 getter 只返回最后一组的时间戳。这里检查绑定提交的接收缓存，
+        # 防止把缺失子帧的默认零值或上次接收的值当成完整六轴反馈。
+        parser = self.robot._parser
+        return tuple(getattr(getattr(parser, name, None), "timestamp", 0.0) for name in groups)
+
+    def _snapshot(self, groups, getter, extra=()):
+        before = self._group_stamps(groups)
+        stamps = (*before, *(message.timestamp for message in extra))
+        now = time.time()
+        if not all(0 <= now - stamp <= self.max_age for stamp in stamps):
+            return None
+        if max(stamps) - min(stamps) > self.max_skew:
+            return None
+        result = getter()
+        values = list(result.msg) if result is not None else None
+        after = (*self._group_stamps(groups), *(message.timestamp for message in extra))
+        return values if after == stamps else None
+
+    def follower_joints(self):
+        grip = self.gripper.get_gripper_status()
+        if not self.fresh(grip) or grip.msg.mode != "width":
+            return None
+        motors = [self.robot.get_motor_states(index) for index in range(1, 7)]
+        if not all(self.fresh(motor) for motor in motors):
+            return None
+        width, force = grip.msg.value, grip.msg.force
+        stamp = grip.timestamp
+        angles = self._snapshot(self.follower_groups, self.robot.get_joint_angles, (grip,))
+        if angles is None or grip.timestamp != stamp:
+            return None
+        # 原 HDF5 effort 的前六列为零，第七列保存夹爪反馈力。
+        return angles + [width], [motor.msg.velocity for motor in motors] + [0.0], [0.0] * 6 + [force]
+
+    def leader_joints(self):
+        grip = self.gripper.get_gripper_ctrl_states()
+        if not self.fresh(grip) or grip.msg.status_code not in (0, 1, 2, 3):
+            return None
+        width = grip.msg.value
+        stamp = grip.timestamp
+        angles = self._snapshot(self.leader_groups, self.robot.get_leader_joint_angles, (grip,))
+        return angles + [width] if angles is not None and grip.timestamp == stamp else None
+
+    def flange_pose(self):
+        return self._snapshot(self.pose_groups, self.robot.get_flange_pose)
