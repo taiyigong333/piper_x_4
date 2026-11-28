@@ -197,6 +197,7 @@ python collect_data/replay_data.py --dataset_dir "$PWD/datasets" --task_name dem
 | 现象 | 检查项 |
 | --- | --- |
 | 录制启动提示服务不可用 | 两侧 mode 0 是否使用了 `allow_teleop_services:=true`，固件档位和服务名是否匹配。可用 `ros2 service list` 查看。 |
+| CAN 已 UP，两侧话题都没有消息 | 用 `ip -s link show dev can0` 和 `ip -s link show dev can1` 比较数秒前后的 RX 包数。若均无增长，先现场检查供电、接线与设备工作状态。RX 增长后再核对报文 ID 和 ROS 话题。 |
 | 从臂有反馈，主臂话题没有消息 | 核对物理侧别和主臂是否进入原厂联动示教。只读检查同一 CAN 是否出现 `0x155`～`0x157` 与 `0x159`。 |
 | 出现 `syn fail` 或保存时显示 0 帧 | 查看日志中 `missing=` 和 `stale=`，确认三路 RGB、两路主臂目标及两侧从臂关节和位姿话题都在持续更新。 |
 | 回放提示左右话题尚未连接 | 检查两侧 mode 1 订阅是否已启动，以及关节或末端模式的指令话题与回放配置是否匹配。 |

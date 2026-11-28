@@ -1,6 +1,6 @@
 # piperx 项目交接
 
-文档更新于 2026-11-28，现场短测记录来自 2026-11-26。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用指南](docs/PIPERX_HUMBLE.md)，能力、接口和数据格式见 [功能说明](docs/PIPER_AIO_FEATURES.md)。
+文档更新于 2026-11-28，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用指南](docs/PIPERX_HUMBLE.md)，能力、接口和数据格式见 [功能说明](docs/PIPER_AIO_FEATURES.md)。
 
 ## 代码与环境
 
@@ -25,7 +25,18 @@
 
 现场确认每路 CAN 已接一对共线主从，并于本次部署期间启用了两路 CAN。左右侧和四台臂的固件档位待现场核实。
 
-## 已验证
+## 2026-11-28 部署复核
+
+检查版本为 `067c4e5`。本次在 piperx 上检查已安装环境、命令入口和设备枚举，机械臂仅做被动监听。
+
+| 检查项 | 结果 |
+| --- | --- |
+| Humble 与 uv | 加载项目环境后，rclpy、cv_bridge、pyAgxArm、h5py 和两个自定义消息可导入，NumPy 为 1.26.4。ROS 能定位 piper、piper_msgs 和 realsense2_camera。 |
+| 操作入口 | mode 0 与相机启动脚本能列出参数，采集与回放脚本能显示帮助。查看器能显示帮助，Matplotlib 提示 Axes3D 加载失败，图形回看仍待实测。 |
+| CAN | can0、can1 均为 UP、1 Mbps。4 秒监听窗口内两路均无报文，窗口前后 TX 均为 0。另取 3 秒复核，两口 RX 计数均无增长。设备供电与联动状态需现场确认。 |
+| 相机与转换 | USB 枚举到 D435i 和一台 D405，右腕序列号仍为空。本次未启动图像流。部署仓库的 LeRobot 子模块尚未初始化，首次转换按使用指南准备环境。 |
+
+## 既有验证记录
 
 - `uv sync --locked` 完成，colcon 成功构建 `piper_msgs`、`piper` 和 RealSense ROS 两个包。
 - 双 CAN 只读短测中读到两侧各 7 维的关节位置和夹爪开口，以及法兰位姿。观测窗口内两路主臂目标话题计数均为 0，CAN 发送包计数始终为 0。
