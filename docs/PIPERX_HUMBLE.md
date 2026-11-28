@@ -1,18 +1,29 @@
-# piperx 使用说明
+# piperx 使用指南
 
-在 Ubuntu 22.04 上通过 ROS 2 Humble 和 pyAgxArm 运行 piper-aio。每侧一对 Piper X 主从共用一路 CAN。阶段一检查单对主从、全局 D435i 和一台腕部 D405。阶段二接齐两对主从和三台相机后，按原版入口录制 HDF5。
+在 Ubuntu 22.04 上通过 ROS 2 Humble 和 pyAgxArm 运行 piper-aio。每侧一对 Piper X 主从共用一路 CAN。阶段一检查单对主从、全局 D435i 和一台腕部 D405。阶段二接齐两对主从和三台相机后，按原版入口录制 HDF5。数据格式、ROS 接口和验收范围见 [功能说明](PIPER_AIO_FEATURES.md)。
 
-## 安装与更新
+## 进入项目
+
+每个运行终端都从项目根目录开始。录制终端需要接收键盘输入，请使用交互式 SSH 或 piperx 本机终端。
 
 ```bash
 ssh piperx
 cd /home/cv/gcj/new/projectt/data_collect/code
+```
+
+## 安装与更新
+
+已部署的 piperx 可以直接进入设备检查。首次安装或应用依赖、ROS 包变更时，在项目根目录运行以下命令。
+
+```bash
 git submodule update --init third_party/pyAgxArm
 ./scripts/setup_humble.sh
 ./scripts/setup_realsense.sh
 ```
 
-piperx 已安装 Humble、colcon、uv、系统 OpenCV 和 librealsense 2.55.1。项目用 uv 和系统 Python 3.10 创建 `.venv`，继承 ROS 的 `rclpy` 和 `cv_bridge` 所需的系统模块，`uv.lock` 固定 Python 依赖。RealSense ROS 4.55.1 编译到项目下的 `.deps/realsense-install`。离线准备时，可将固定版本的源码压缩包作为 `setup_realsense.sh` 的第一个参数，脚本会校验 SHA-256。新机器需要先准备 Humble、colcon、uv、`ros-humble-cv-bridge`、`python3-opencv`、`ros-humble-diagnostic-updater`、`ros-humble-image-transport` 及 librealsense 2.55.1 开发文件。
+项目用 uv 和系统 Python 3.10 创建 `.venv`，继承系统 OpenCV 和 ROS 模块，由 `uv.lock` 固定 Python 依赖。RealSense ROS 4.55.1 安装在 `.deps/realsense-install`，使用 librealsense 2.55.1。离线准备时，可将固定版本的源码压缩包作为 `setup_realsense.sh` 的第一个参数，脚本会校验 SHA-256。
+
+新机器安装前需准备 Ubuntu 22.04、ROS 2 Humble、colcon、uv、`ros-humble-cv-bridge`、`python3-opencv`、`ros-humble-diagnostic-updater`、`ros-humble-image-transport` 和 librealsense 2.55.1 开发文件。
 
 ## 配置目录
 
@@ -42,7 +53,7 @@ cameras:
       rgb_camera.enable_auto_exposure: true
 ```
 
-`camera_defaults.ros_parameters` 为各相机提供公共设置，逐台的 `ros_parameters` 可覆盖它。字段名以相机驱动为准，可用 `ros2 param list /camera_f` 或 `/camera_l` 查询。D405 彩色流属于 `depth_module`，D435i 属于 `rgb_camera`。可在 YAML 里按相机设置深度流，启动参数 `depth:=true` 或 `false` 可临时统一打开或关闭。原版 HDF5 图像尺寸固定为 640×480。
+`camera_defaults.ros_parameters` 为各相机提供公共设置，逐台的 `ros_parameters` 可覆盖它。字段名以相机驱动为准，可用 `ros2 param list /camera_f` 或 `/camera_l` 查询。D405 彩色流属于 `depth_module`，D435i 属于 `rgb_camera`。可在 YAML 里按相机设置深度流，启动参数 `depth:=true` 或 `false` 可临时统一打开或关闭。原版 HDF5 的 RGB 图像尺寸固定为 640×480。现阶段录制请使用 RGB。默认深度流为 640×480，旧录制器上下各补 40 行后会得到 640×560，写盘要求为 640×480。深度图可先用 ROS 话题检查，待尺寸处理对齐并验收后再开启 `use_depth_image`。
 
 ### 配置任务
 
@@ -80,7 +91,7 @@ sudo ip link set can1 up type can bitrate 1000000
 
 空的 `firmware` 允许只读启动，SDK 使用 Piper 各档位共有的反馈解码。在独立 CAN 上逐台确认固件版本后，为同侧主从在配置中填写 `default`（≤ S-V1.8-2）、`v183`（S-V1.8-3～7）、`v188`（S-V1.8-8）或 `v189`（≥ S-V1.8-9）。两台臂总线共线时避免发固件查询。若同侧主从跨版本，先核对该组合的解码和控制。可在每侧配置 `publish_hz`、`max_frame_age_sec`、`max_frame_skew_sec`、`joint_speed_percent` 和 `eef_speed_percent`。[SDK 固件参考](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/firmware_reference.md)
 
-## 阶段一启动
+## 阶段一检查单侧设备
 
 在两个终端分别运行，每个终端都从项目根目录开始。启动脚本自动读取本机覆盖。
 
@@ -92,7 +103,7 @@ sudo ip link set can1 up type can bitrate 1000000
 ./start_cam.sh cameras:=first
 ```
 
-在第三个终端读取一条消息即可。单次现场检查控制在 1 分钟内。
+在第三个终端各读取一条消息。单次现场检查控制在 1 分钟内。检查右侧或两侧时，可将机械臂启动参数改为 `side:=right` 或 `side:=both`。
 
 ```bash
 source scripts/ros_env.sh
@@ -103,28 +114,58 @@ timeout 5 ros2 topic echo /camera_l/color/image_raw --once --qos-reliability bes
 
 `JointState` 七列为六轴和夹爪宽度，单位分别为 rad 和 m。法兰位姿在 `/follower/end_pose_left`，采集器读取对应 `/follower/end_pose_euler_left`。相机 RGB 话题命名为 `/camera_f/color/image_raw` 和 `/camera_l/color/image_raw`。D405 彩色流由驱动的 Depth Module 提供，启动脚本已配好 640×480、30 FPS 和话题映射。只读启动遇到 `等待主臂六轴和宽度模式夹爪广播目标` 时，现场检查主臂是否处于联动示教状态，再短时核对同一 CAN 上的 `155`、`156`、`157`、`159` 帧。
 
-## 阶段二录制和查看
+## 阶段二录制双侧示教
 
-填好右腕 D405 的序列号、两侧 CAN 和固件档位。确认原厂联动和主臂目标发布后，在不同终端分别启动下列命令。打开示教服务后，采集脚本启动会调用原版恢复拖动服务。设置 `--fix_zero left` 或 `right` 时，所选侧会收到主从回零请求。
+在启用双侧录制前，接齐全局、左腕和右腕三台相机，填好各自序列号、两侧 CAN 和固件档位，并确认两路主臂目标都在发布。结束阶段一的启动进程，再分别在终端 1 和终端 2 启动机械臂与相机。
 
 ```bash
 ./start_mode0.sh side:=both allow_teleop_services:=true
+```
+
+```bash
 ./start_cam.sh cameras:=all
 ```
+
+在终端 3 启动录制。采集器默认请求恢复两侧拖动模式。设置 `--fix_zero left` 或 `--fix_zero right` 时，所选侧会收到主从回零请求，另一侧恢复拖动。
 
 ```bash
 source scripts/ros_env.sh
 python collect_data/collect_data.py --dataset_dir "$PWD/datasets" --task_name demo
 ```
 
-回车开始录制，空格停止，按 `s` 保存或 `q` 丢弃。首次录制约 25 秒即可。输出为 `datasets/demo/episode_0.hdf5`（编号自动递增）。文件保留三路 `cam_high`、`cam_left_wrist`、`cam_right_wrist` 和左七维、右七维布局。状态取从臂反馈，动作取主臂广播目标。写盘仍使用 `state[t] + cmd[t+1]`。
+1. 回车开始录制，首次实机验收录约 25 秒即可。
+2. 按空格结束当前段，再按 `s` 保存或 `q` 丢弃。用 `Ctrl+C` 结束程序。
+3. 在 `datasets/demo/` 查看保存的 `episode_<编号>.hdf5`。默认从现有最大编号的下一号开始，空目录从 0 开始。手动指定 `--episode_idx` 时选用未使用的编号，保存会覆盖同名文件。
+
+## 查看已录轨迹
+
+通过 SSH 可以先核对文件内的步数、14 维数组和图像尺寸。
+
+```bash
+source scripts/ros_env.sh
+python - "$PWD/datasets/demo/episode_0.hdf5" <<'PYTHON'
+import sys
+import h5py
+
+with h5py.File(sys.argv[1], "r") as episode:
+    print("qpos", episode["observations/qpos"].shape, "action", episode["action"].shape)
+    for camera, images in episode["observations/images"].items():
+        print(camera, images.shape)
+PYTHON
+```
+
+在带图形桌面的环境运行查看器。它会打开 OpenCV 窗口，并在 episode 同目录生成 `episode_0_video.mp4`、`episode_0_qpos.png` 和 `episode_0_eef_pose.png`。将示例编号换成你刚保存的编号。
 
 ```bash
 source scripts/ros_env.sh
 python collect_data/visualize_episodes.py --dataset_dir "$PWD/datasets" --task_name demo --episode_idx 0
 ```
 
-LeRobot v2.1 转换使用原版 `convert_data/` 和固定的 `lerobot` 子模块，可放在独立 uv 环境。系统需具备 FFmpeg。
+可运行 `python convert_data/dataset_filter.py --root_dir "$PWD/datasets/demo"`，按关节状态和动作筛查异常轨迹。
+
+## 转换为 LeRobot v2.1
+
+LeRobot v2.1 转换使用原版 `convert_data/` 和固定的 `lerobot` 子模块，可放在独立 uv 环境。系统需具备 FFmpeg。转换前核对 `config/conversion.yaml` 中的帧率和排除列表。首次转换可使用新的输出数据集名，转换器会删除已有的同名输出目录。
 
 ```bash
 git submodule update --init lerobot
@@ -136,9 +177,9 @@ uv pip install --python .deps/lerobot-venv/bin/python -e ./lerobot 'datasets==3.
   --repo_ids demo --save_repoid demo --cut_head --cut_tail
 ```
 
-## 回放
+## 真机回放
 
-真机回放前结束 mode 0，物理断开主臂在 CAN 上的指令来源，让每路 CAN 仅连接对应从臂。填好固件档位，并在配置中设定现场可接受的关节及末端速度。真机测试排在标准采集闭环之后。
+真机回放前结束 mode 0，物理断开主臂在 CAN 上的指令来源，让每路 CAN 仅连接对应从臂。填好固件档位，并在配置中设定现场可接受的关节及末端速度。真机测试排在标准采集闭环之后。`isolated_followers:=true` 由操作者确认物理隔离，启动 mode 1 会尝试使能从臂。
 
 ```bash
 ./start_mode1.sh isolated_followers:=true
@@ -149,4 +190,15 @@ source scripts/ros_env.sh
 python collect_data/replay_data.py --dataset_dir "$PWD/datasets" --task_name demo --episode_idx 0 --replay_mode joint
 ```
 
-`--replay_mode eef` 使用已记录的末端位姿。4CAN DAgger 和策略推理仍在上游 ROS 1 代码中，排在 2CAN 闭环之后迁移。
+`--replay_mode eef` 使用已记录的末端位姿。退出录制、相机或回放进程时，在其对应终端按 `Ctrl+C`。
+
+## 排查常见问题
+
+| 现象 | 检查项 |
+| --- | --- |
+| 录制启动提示服务不可用 | 两侧 mode 0 是否使用了 `allow_teleop_services:=true`，固件档位和服务名是否匹配。可用 `ros2 service list` 查看。 |
+| 从臂有反馈，主臂话题没有消息 | 核对物理侧别和主臂是否进入原厂联动示教。只读检查同一 CAN 是否出现 `0x155`～`0x157` 与 `0x159`。 |
+| 出现 `syn fail` 或保存时显示 0 帧 | 查看日志中 `missing=` 和 `stale=`，确认三路 RGB、两路主臂目标及两侧从臂关节和位姿话题都在持续更新。 |
+| 回放提示左右话题尚未连接 | 检查两侧 mode 1 订阅是否已启动，以及关节或末端模式的指令话题与回放配置是否匹配。 |
+
+使用 `./start_cam.sh --show-args` 可查看相机启动选项。在加载 `scripts/ros_env.sh` 后，给录制、查看或回放脚本加 `--help` 可查看命令参数。

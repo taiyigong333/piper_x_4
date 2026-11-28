@@ -1,6 +1,6 @@
 # piperx 项目交接
 
-更新于 2026-11-26。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。启动和采集入口见 [使用说明](docs/PIPERX_HUMBLE.md)。
+文档更新于 2026-11-28，现场短测记录来自 2026-11-26。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用指南](docs/PIPERX_HUMBLE.md)，能力、接口和数据格式见 [功能说明](docs/PIPER_AIO_FEATURES.md)。
 
 ## 代码与环境
 
@@ -37,3 +37,8 @@
 1. 确认左右 CAN 对应的物理位置和 D405 视角，逐台确认固件和夹爪模式。四台臂维持当前共线时，仅采样既有报文。
 2. 工位人员确认已进入联动示教后轻拖主臂一次，检查同侧 `0x155`～`0x157` 及 `0x159`、`/leader/joint_left` 或 `/leader/joint_right`。当前两路都见 `0x2A2`～`0x2A8` 从臂反馈，短测未见主臂目标。两条总线各抽样的一条 `0x2A1` 状态帧均显示待机（`ctrl_mode=0`），共线状态帧无法区分来自哪台臂。如果从臂跟随而目标仍缺失，核对原厂联动角色、主臂广播及 CAN 接入点。
 3. 接齐第三台相机后录一条约 25 秒的真实示教，再检查三路图像、左后右 14 维数据、原版查看与转换结果。真机回零、回放及 LeRobot 转换尚待验收，4CAN DAgger 和推理排在标准采集之后。
+
+## 文档维护
+
+- 启动命令、参数或操作顺序变化时，在同一提交更新 [使用指南](docs/PIPERX_HUMBLE.md)。
+- 能力范围、ROS 接口或 HDF5 格式变化时，更新 [功能说明](docs/PIPER_AIO_FEATURES.md)。实机验收后同步更新功能状态与本交接的测试日期、设备和结果。
