@@ -104,7 +104,7 @@ sudo ip link set can1 up type can bitrate 1000000
 
 ### 1. 贴标并准备单臂接线
 
-当前右侧使用 `can1`。按工位给出的末端高度关系，把高位臂贴为 `right-leader`、低位臂贴为 `right-follower`。上次静止采样的 Z 分别为 466.564 mm 和 185.245 mm。Z 以各自基座为参考。两基座高度一致时可直接比较读数，基座不同高度时以同一物理基准判断末端高低。
+当前右侧使用 `can1`。按工位给出的末端高度关系，把高位臂贴为 `right-leader`、低位臂贴为 `right-follower`。用于定标签的共享 CAN 静止采样 Z 分别为 466.564 mm 和 185.245 mm。Z 以各自基座为参考。两基座高度一致时可直接比较读数，基座不同高度时以同一物理基准判断末端高低。
 
 停止该侧机械臂节点和占用 `can1` 的控制工具。断开另一台臂的 CAN 支线，每次只接当前要检查的一台。进入项目环境。
 
@@ -132,39 +132,23 @@ python scripts/inspect_piper_arm.py can1 --isolated --label right-follower
 
 ### 4. 需要重新设置时逐台写入角色
 
-已有联动角色的工位可以直接做下一步验收。需要重新设置时，每次只接要写入的那台臂。下面的示例以 `right-leader` 为目标，提示输入该台臂刚才打印的 SDK 档位。设置从臂时，将第一行的标签改成 `right-follower`，输入从臂自己的 SDK 档位。两种角色共用 CAN 广播指令，单臂接线用于选中对应的实体臂。[厂商主从接口](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/piper_api.md#leader-follower-arm)
+已有联动角色的工位可直接做下一步验收。需要设置时，先停止同侧控制程序，再让该侧 CAN 只接当前目标臂。按接线选择一条命令，完成后换接下一台。 `--isolated` 表示操作者已确认单臂接线，因为角色指令使用同一条 CAN 广播。
 
 ```bash
-piper_arm_label=right-leader
-read -r -p 'SDK firmware profile: ' piper_arm_firmware
-python - can1 "$piper_arm_label" "$piper_arm_firmware" <<'PYTHON'
-import sys
+# 只接右从臂时执行
+python -m scripts.set_piper_role right-follower --isolated
 
-from pyAgxArm import AgxArmFactory, ArmModel, create_agx_arm_config
-from scripts.inspect_piper_arm import ARM_LABELS
+# 换接右主臂后执行
+python -m scripts.set_piper_role right-leader --isolated
 
-channel, label, firmware = sys.argv[1:]
-if label not in ARM_LABELS or firmware not in {"default", "v183", "v188", "v189"}:
-    raise SystemExit("Invalid arm label or firmware profile")
+# 只接左从臂时执行
+python -m scripts.set_piper_role left-follower --isolated
 
-config = create_agx_arm_config(
-    robot=ArmModel.PIPER_X,
-    firmeware_version=firmware,
-    channel=channel,
-    interface="socketcan",
-    bitrate=1_000_000,
-)
-robot = AgxArmFactory.create_arm(config)
-try:
-    robot.connect()
-    if label.endswith("-leader"):
-        robot.set_leader_mode()
-    else:
-        robot.set_follower_mode()
-finally:
-    robot.disconnect()
-PYTHON
+# 换接左主臂后执行
+python -m scripts.set_piper_role left-leader --isolated
 ```
+
+命令按标签读取 `config/arms.yaml` 和 `config/local/arms.yaml` 中对应侧的 CAN 接口。右侧当前为 `can1`，左侧默认 `can0`，按现场接线核对。脚本会读取当前单臂固件，自动选择 SDK 档位，再发送角色设置。收到“角色设置已发送”后，按下一步验证生效。[厂商主从接口](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/piper_api.md#leader-follower-arm)
 
 ### 5. 并线验收
 
