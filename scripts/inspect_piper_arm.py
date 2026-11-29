@@ -11,6 +11,7 @@ import can
 from pyAgxArm import AgxArmFactory, ArmModel, PiperFW, create_agx_arm_config, resolve_firmware_profile
 
 
+ARM_LABELS = ("left-leader", "left-follower", "right-leader", "right-follower")
 ARM_STATUS = 0x2A1
 POSE_Z_RX = 0x2A3
 LEADER_JOINT_IDS = (0x155, 0x156, 0x157)
@@ -61,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description="检查 Piper X 末端 Z、主臂目标广播和单臂固件")
     parser.add_argument("channel", help="SocketCAN 接口，例如 can1")
     parser.add_argument("--seconds", type=float, default=2.0, help="被动采样时长，默认 2 秒")
-    parser.add_argument("--label", help="现场标签或机身序列号，随检查结果输出")
+    parser.add_argument("--label", choices=ARM_LABELS, help="实体臂的侧别与预期角色，随检查结果输出")
     parser.add_argument(
         "--isolated",
         action="store_true",
@@ -72,7 +73,7 @@ def main():
         parser.error("--seconds 必须是有限正数")
 
     filters = [{"can_id": frame_id, "can_mask": 0x7FF, "extended": False} for frame_id in FRAME_IDS]
-    print(f"{args.channel} · {args.label or '未标记'} · 采样 {args.seconds:g} 秒", flush=True)
+    print(f"{args.channel} · {args.label or 'unlabeled'} · 采样 {args.seconds:g} 秒", flush=True)
     try:
         with can.Bus(interface="socketcan", channel=args.channel, can_filters=filters) as bus:
             counts, heights, states = sample(bus, args.seconds)

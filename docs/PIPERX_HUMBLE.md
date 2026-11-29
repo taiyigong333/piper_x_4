@@ -93,24 +93,90 @@ sudo ip link set can1 up type can bitrate 1000000
 
 ## 逐台确认固件和主从角色
 
-当前右侧使用 `can1`。可先在共享总线上被动采样，记录两台臂静止时的末端 Z 值。Z 以各自基座为参考。基座高度一致时，可直接按数值比较。基座不同高度时，先核对实体末端相对于同一基准的高度。
+实体标签和检查脚本统一采用 `side-role` 命名。标签表示工位为实体臂分配的角色，最终用并线联动和主臂话题确认。机身序列号另外记在工位记录中。
+
+| 实体臂 | 英文标签 |
+| --- | --- |
+| 左主臂 | `left-leader` |
+| 左从臂 | `left-follower` |
+| 右主臂 | `right-leader` |
+| 右从臂 | `right-follower` |
+
+### 1. 贴标并准备单臂接线
+
+当前右侧使用 `can1`。按工位给出的末端高度关系，把高位臂贴为 `right-leader`、低位臂贴为 `right-follower`。上次静止采样的 Z 分别为 466.564 mm 和 185.245 mm。Z 以各自基座为参考。两基座高度一致时可直接比较读数，基座不同高度时以同一物理基准判断末端高低。
+
+停止该侧机械臂节点和占用 `can1` 的控制工具。断开另一台臂的 CAN 支线，每次只接当前要检查的一台。进入项目环境。
+
+```bash
+cd /home/cv/gcj/new/projectt/data_collect/code
+source scripts/ros_env.sh
+ip -brief link show type can
+```
+
+### 2. 单接右主臂并读固件
+
+确认只有贴了 `right-leader` 标签的实体臂接入 CAN，再执行下面的命令。记下输出里的末端 Z、主控版本和 `SDK 固件档位`。`--isolated` 表示现场已确认只有一台臂接线，此时脚本才向总线发送固件查询。
+
+```bash
+python scripts/inspect_piper_arm.py can1 --isolated --label right-leader
+```
+
+### 3. 单接右从臂并读固件
+
+断开主臂的 CAN 支线，只接 `right-follower`，再查询并记录这台臂的数据。
+
+```bash
+python scripts/inspect_piper_arm.py can1 --isolated --label right-follower
+```
+
+### 4. 需要重新设置时逐台写入角色
+
+已有联动角色的工位可以直接做下一步验收。需要重新设置时，每次只接要写入的那台臂。下面的示例以 `right-leader` 为目标，提示输入该台臂刚才打印的 SDK 档位。设置从臂时，将第一行的标签改成 `right-follower`，输入从臂自己的 SDK 档位。两种角色共用 CAN 广播指令，单臂接线用于选中对应的实体臂。[厂商主从接口](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/piper_api.md#leader-follower-arm)
+
+```bash
+piper_arm_label=right-leader
+read -r -p 'SDK firmware profile: ' piper_arm_firmware
+python - can1 "$piper_arm_label" "$piper_arm_firmware" <<'PYTHON'
+import sys
+
+from pyAgxArm import AgxArmFactory, ArmModel, create_agx_arm_config
+from scripts.inspect_piper_arm import ARM_LABELS
+
+channel, label, firmware = sys.argv[1:]
+if label not in ARM_LABELS or firmware not in {"default", "v183", "v188", "v189"}:
+    raise SystemExit("Invalid arm label or firmware profile")
+
+config = create_agx_arm_config(
+    robot=ArmModel.PIPER_X,
+    firmeware_version=firmware,
+    channel=channel,
+    interface="socketcan",
+    bitrate=1_000_000,
+)
+robot = AgxArmFactory.create_arm(config)
+try:
+    robot.connect()
+    if label.endswith("-leader"):
+        robot.set_leader_mode()
+    else:
+        robot.set_follower_mode()
+finally:
+    robot.disconnect()
+PYTHON
+```
+
+### 5. 并线验收
+
+把两台臂接回同一条 `can1`。在机械臂终端启动 `./start_mode0.sh side:=right`。另开终端，从项目目录加载环境，运行下面的命令并轻拖 `right-leader`。看到 `right-follower` 跟随且收到一条主臂目标后，再开始录制。
 
 ```bash
 source scripts/ros_env.sh
-python scripts/inspect_piper_arm.py can1
+timeout --foreground 5 ros2 topic echo --no-daemon \
+  /leader/joint_right sensor_msgs/msg/JointState --once
 ```
 
-1. 给两台实体臂注明机身序列号或现场标签。本工位将高位臂对应为主臂，低位臂对应为从臂。保持当前姿态，分别核对每台的 Z 值。
-2. 停止这一侧的机械臂节点和其他占用该 CAN 的控制工具。每次只把待测的那台臂接入 CAN，由现场确认另一台已从总线上断开。接高位臂时运行第一条命令，换接低位臂后运行第二条。
-
-   ```bash
-   python scripts/inspect_piper_arm.py can1 --isolated --label 高位臂
-   python scripts/inspect_piper_arm.py can1 --isolated --label 低位臂
-   ```
-
-   每条命令先打印末端 Z、控制状态和目标帧计数，再发送一次固件查询，并输出主控版本和 SDK 档位。将输出与机身标签一一对应。`--isolated` 表示操作者已确认单臂接线。共享总线上的默认采样只接收报文。
-
-3. 需要设置角色时，保持单臂接线，对高位臂用厂商 SDK 的 `set_leader_mode()`，对低位臂用 `set_follower_mode()`。两台并回同一总线后，启动 `./start_mode0.sh side:=right`，轻拖高位臂，确认低位臂跟随，且 `/leader/joint_right` 有完整目标。关节反馈和控制模式只能作为线索。角色设置使用同一个 CAN ID，逐台执行才能选中实体臂。[厂商主从接口](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/piper_api.md#leader-follower-arm)
+两台并线时，运行 `python scripts/inspect_piper_arm.py can1` 可被动检查两组 Z 和目标帧计数。
 
 ## 阶段一检查单侧设备
 
