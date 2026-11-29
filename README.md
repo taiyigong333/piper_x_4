@@ -2,8 +2,8 @@
 
 piperx 部署基于 Ubuntu 22.04、ROS 2 Humble 和 pyAgxArm。
 
-- 配置、设备检查、录制、查看、转换和回放。[使用指南](docs/PIPERX_HUMBLE.md)
-- 功能范围、ROS 2 接口、HDF5 数据格式和验收状态。[功能说明](docs/PIPER_AIO_FEATURES.md)
+- 配置、设备检查、录制、查看、转换和回放。[使用说明](docs/使用说明.md)
+- 功能范围、ROS 2 接口、HDF5 数据格式和验收状态。[功能说明](docs/功能与数据格式.md)
 - 工位设备、短测结果和后续联调事项。[交接文档](HANDOFF.md)
 
 下方保留 piper-aio 的上游说明，其中 Noetic、Conda 和 catkin 命令对应原版环境。
