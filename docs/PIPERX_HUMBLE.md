@@ -91,6 +91,27 @@ sudo ip link set can1 up type can bitrate 1000000
 
 空的 `firmware` 允许只读启动，SDK 使用 Piper 各档位共有的反馈解码。在独立 CAN 上逐台确认固件版本后，为同侧主从在配置中填写 `default`（≤ S-V1.8-2）、`v183`（S-V1.8-3～7）、`v188`（S-V1.8-8）或 `v189`（≥ S-V1.8-9）。两台臂总线共线时避免发固件查询。若同侧主从跨版本，先核对该组合的解码和控制。可在每侧配置 `publish_hz`、`max_frame_age_sec`、`max_frame_skew_sec`、`joint_speed_percent` 和 `eef_speed_percent`。[SDK 固件参考](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/firmware_reference.md)
 
+## 逐台确认固件和主从角色
+
+当前右侧使用 `can1`。可先在共享总线上被动采样，记录两台臂静止时的末端 Z 值。Z 以各自基座为参考。基座高度一致时，可直接按数值比较。基座不同高度时，先核对实体末端相对于同一基准的高度。
+
+```bash
+source scripts/ros_env.sh
+python scripts/inspect_piper_arm.py can1
+```
+
+1. 给两台实体臂注明机身序列号或现场标签。本工位将高位臂对应为主臂，低位臂对应为从臂。保持当前姿态，分别核对每台的 Z 值。
+2. 停止这一侧的机械臂节点和其他占用该 CAN 的控制工具。每次只把待测的那台臂接入 CAN，由现场确认另一台已从总线上断开。接高位臂时运行第一条命令，换接低位臂后运行第二条。
+
+   ```bash
+   python scripts/inspect_piper_arm.py can1 --isolated --label 高位臂
+   python scripts/inspect_piper_arm.py can1 --isolated --label 低位臂
+   ```
+
+   每条命令先打印末端 Z、控制状态和目标帧计数，再发送一次固件查询，并输出主控版本和 SDK 档位。将输出与机身标签一一对应。`--isolated` 表示操作者已确认单臂接线。共享总线上的默认采样只接收报文。
+
+3. 需要设置角色时，保持单臂接线，对高位臂用厂商 SDK 的 `set_leader_mode()`，对低位臂用 `set_follower_mode()`。两台并回同一总线后，启动 `./start_mode0.sh side:=right`，轻拖高位臂，确认低位臂跟随，且 `/leader/joint_right` 有完整目标。关节反馈和控制模式只能作为线索。角色设置使用同一个 CAN ID，逐台执行才能选中实体臂。[厂商主从接口](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/piper_api.md#leader-follower-arm)
+
 ## 阶段一检查单侧设备
 
 在两个终端分别运行，每个终端都从项目根目录开始。启动脚本自动读取本机覆盖。
@@ -107,9 +128,9 @@ sudo ip link set can1 up type can bitrate 1000000
 
 ```bash
 source scripts/ros_env.sh
-timeout 5 ros2 topic echo /follower/joint_left --once
-timeout 5 ros2 topic echo /leader/joint_left --once
-timeout 5 ros2 topic echo /camera_l/color/image_raw --once --qos-reliability best_effort --field header
+timeout --foreground 5 ros2 topic echo --no-daemon /follower/joint_left sensor_msgs/msg/JointState --once
+timeout --foreground 5 ros2 topic echo --no-daemon /leader/joint_left sensor_msgs/msg/JointState --once
+timeout --foreground 5 ros2 topic echo --no-daemon /camera_l/color/image_raw sensor_msgs/msg/Image --once --qos-reliability best_effort --field header
 ```
 
 `JointState` 七列为六轴和夹爪宽度，单位分别为 rad 和 m。法兰位姿在 `/follower/end_pose_left`，采集器读取对应 `/follower/end_pose_euler_left`。相机 RGB 话题命名为 `/camera_f/color/image_raw` 和 `/camera_l/color/image_raw`。D405 彩色流由驱动的 Depth Module 提供，启动脚本已配好 640×480、30 FPS 和话题映射。只读启动遇到 `等待主臂六轴和宽度模式夹爪广播目标` 时，现场检查主臂是否处于联动示教状态，再短时核对同一 CAN 上的 `155`、`156`、`157`、`159` 帧。
@@ -198,6 +219,7 @@ python collect_data/replay_data.py --dataset_dir "$PWD/datasets" --task_name dem
 | --- | --- |
 | 录制启动提示服务不可用 | 两侧 mode 0 是否使用了 `allow_teleop_services:=true`，固件档位和服务名是否匹配。可用 `ros2 service list` 查看。 |
 | CAN 已 UP，两侧话题都没有消息 | 用 `ip -s link show dev can0` 和 `ip -s link show dev can1` 比较数秒前后的 RX 包数。若均无增长，先现场检查供电、接线与设备工作状态。RX 增长后再核对报文 ID 和 ROS 话题。 |
+| `ros2 topic echo` 出现 `!rclpy.ok()` | 用 `ros2 daemon stop` 和 `ros2 daemon start` 重启命令行后台进程。也可给 `topic echo` 加 `--no-daemon` 并显式指定消息类型。 |
 | 从臂有反馈，主臂话题没有消息 | 核对物理侧别和主臂是否进入原厂联动示教。只读检查同一 CAN 是否出现 `0x155`～`0x157` 与 `0x159`。 |
 | 出现 `syn fail` 或保存时显示 0 帧 | 查看日志中 `missing=` 和 `stale=`，确认三路 RGB、两路主臂目标及两侧从臂关节和位姿话题都在持续更新。 |
 | 回放提示左右话题尚未连接 | 检查两侧 mode 1 订阅是否已启动，以及关节或末端模式的指令话题与回放配置是否匹配。 |

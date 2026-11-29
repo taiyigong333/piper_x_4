@@ -1,6 +1,6 @@
 # piperx 项目交接
 
-文档更新于 2026-11-28，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用指南](docs/PIPERX_HUMBLE.md)，能力、接口和数据格式见 [功能说明](docs/PIPER_AIO_FEATURES.md)。
+文档更新于 2026-11-29，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用指南](docs/PIPERX_HUMBLE.md)，能力、接口和数据格式见 [功能说明](docs/PIPER_AIO_FEATURES.md)。
 
 ## 代码与环境
 
@@ -35,6 +35,10 @@
 | 操作入口 | mode 0 与相机启动脚本能列出参数，采集与回放脚本能显示帮助。查看器能显示帮助，Matplotlib 提示 Axes3D 加载失败，图形回看仍待实测。 |
 | CAN | can0、can1 均为 UP、1 Mbps。4 秒监听窗口内两路均无报文，窗口前后 TX 均为 0。另取 3 秒复核，两口 RX 计数均无增长。设备供电与联动状态需现场确认。 |
 | 相机与转换 | USB 枚举到 D435i 和一台 D405，右腕序列号仍为空。本次未启动图像流。部署仓库的 LeRobot 子模块尚未初始化，首次转换按使用指南准备环境。 |
+
+## 2026-11-29 右侧角色核对
+
+piperx 当前只识别到 `can1`，运行中的 `/piper_right` 绑定此接口。从臂反馈可读。被动监听到两组稳定的末端 Z，分别为 466.564 mm 和 185.245 mm。按现场给出的相对高度关系，基座坐标可直接比较时，高位对应主臂、低位对应从臂。采样期间两组关节反馈使用相同 CAN ID，且未见 `0x155`～`0x157` 或 `0x159` 目标帧。两台的序列号、固件和实际联动模式待逐台核验。[逐台检查步骤](docs/PIPERX_HUMBLE.md#逐台确认固件和主从角色)
 
 ## 既有验证记录
 
