@@ -116,7 +116,7 @@ ip -brief link show type can
 
 ### 2. 单接右主臂并读固件
 
-确认只有贴了 `right-leader` 标签的实体臂接入 CAN，再执行下面的命令。记下输出里的末端 Z、主控版本和 `SDK 固件档位`。`--isolated` 表示现场已确认只有一台臂接线，此时脚本才向总线发送固件查询。
+确认只有贴了 `right-leader` 标签的实体臂接入 CAN，再执行下面的命令。记下输出里的末端 Z、主控版本和 `SDK 固件档位`。`--isolated` 表示现场已确认只有一台臂接线，此时脚本才向总线发送固件查询。脚本会等待 SDK 开始统计反馈，查询超时后重新连接并重试一次。
 
 ```bash
 python scripts/inspect_piper_arm.py can1 --isolated --label right-leader

@@ -50,12 +50,21 @@ def read_firmware(channel):
         interface="socketcan",
         bitrate=1_000_000,
     )
-    robot = AgxArmFactory.create_arm(config)
-    try:
-        robot.connect()
-        return robot.get_firmware(timeout=2.0)
-    finally:
-        robot.disconnect()
+    for _ in range(2):
+        # SDK 会在接收频率为零时清除固件响应。等首批反馈被统计后再查询。
+        # 超时后重新创建驱动，防止残留的分帧内容混入下一次回复。
+        robot = AgxArmFactory.create_arm(config)
+        try:
+            robot.connect()
+            deadline = time.monotonic() + 1.0
+            while robot.get_fps() <= 0 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            firmware = robot.get_firmware(timeout=2.0)
+            if firmware is not None:
+                return firmware
+        finally:
+            robot.disconnect()
+    return None
 
 
 def main():
@@ -97,7 +106,7 @@ def main():
         if args.isolated:
             firmware = read_firmware(args.channel)
             if firmware is None:
-                print("固件查询未收到回复。请核对单臂供电和 CAN 接线。")
+                print("两次查询后仍未取得完整固件信息。可在保持单臂接线的情况下检查 0x4AF 回包。")
                 return 1
             print("固件", json.dumps(firmware, ensure_ascii=False))
             profile = resolve_firmware_profile(ArmModel.PIPER_X, firmware["software_version"])
