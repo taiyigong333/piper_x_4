@@ -71,7 +71,7 @@ piperx 已安装 `rqt_image_view`。在隔离 ROS 域用临时 rosbag 验证了 
 
 ## 单侧 HDF5
 
-采集器新增 `--side left/right/both`，默认双侧。`arm_side` 是 HDF5 根属性，选择状态数组宽度、曲线标签和回放目标侧。旧 14 维文件继续按双侧读取。当前右腕使用配置在 `left` 槽位的 D405 时，右侧录制覆盖 `--img_right_topic /camera_l/color/image_raw`。相机启动还支持 `cameras:=left/right`，按对应序列号开全局与该侧腕相机。LeRobot 转换保留双侧入口。[采集](docs/数据采集.md#单侧-hdf5-采集) · [数据格式](docs/功能与数据格式.md#hdf5-数据约定)
+采集器新增 `--side left/right/both`，默认双侧。`arm_side` 是 HDF5 根属性，选择状态数组宽度、曲线标签和回放目标侧。旧 14 维文件继续按双侧读取。当前右腕使用配置在 `left` 槽位的 D405 时，右侧录制覆盖 `--img_right_topic /camera_l/color/image_raw`。相机启动还支持 `cameras:=left/right`，按对应序列号开全局与该侧腕相机。LeRobot 转换保留双侧入口。[采集](docs/数据采集.md#单侧-hdf5-采集) · [数据格式](docs/功能与数据格式.md#hdf5-数据约定) · [左右任务配置](docs/环境与配置.md#单侧-hdf5-任务示例)
 
 在 piperx 隔离 ROS 域短测通过左侧、右侧及双侧录制，核对了相机键、7/14 维布局、无效首帧丢弃后的动作配对和右侧深度补边。左右文件均导出了视频和带侧别的曲线，关节与末端回放只发布到对应侧，旧双侧文件也已回放到模拟订阅端。单侧实录、图形窗口和真机运动待工位验收。
 
