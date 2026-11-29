@@ -57,7 +57,7 @@ mode 0 默认只读。填写固件档位并开启示教服务后，可通过 `/c
 | `/observations/eef_pose` | `(T, 14)`，`float32` | 各侧 `[x, y, z, roll, pitch, yaw, gripper]`，位置与宽度用 m，角度用 rad |
 | `/action` | `(T, 14)`，`float32` | 主臂在 CAN 上广播的六轴目标和夹爪宽度 |
 | `/collect` | `(T,)`，UTF-8 字符串 | 普通示教记录为 `teleop` |
-| `/observations/images_depth/{camera}` | 写盘定义为 `(T, 480, 640)`，`uint16` | 可选深度字段，默认深度档位与旧录制器的补边处理尚待对齐 |
+| `/observations/images_depth/{camera}` | 写盘定义为 `(T, 480, 640)`，`uint16` | 可选深度字段，640×480 原样保存，640×400 上下各补 40 行零。两种尺寸已用合成帧写盘回读，三相机实录待验收 |
 
 录制器取各相机队列最新时间戳中的最早值作为配对基准，再从每个必需队列取达到该时刻的首条消息。第一组同步样本通过关节数据检查时，录制器先缓存观测，再使用下一组有效目标，常规结果为 `state[t] + cmd[t+1]`。若第一组样本因关节全零被丢弃，原版逻辑仍推进同步样本计数，固定一帧偏移需要单独核对。关节回放读取 `/action`，末端回放读取 `/observations/eef_pose`。[同步与采样](../ros_operator.py) · [写盘](../collect_data/collect_data.py) · [回放](../collect_data/replay_data.py)
 

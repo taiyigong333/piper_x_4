@@ -168,12 +168,19 @@ class RosOperator:
             queue.popleft()
         return queue.popleft()
 
-    def _pop_synced_image(self, queue, frame_time, border_padding=None):
-        image = self.bridge.imgmsg_to_cv2(self._pop_synced_message(queue, frame_time), "passthrough")
-        if border_padding is not None:
-            top, bottom, left, right = border_padding
-            image = cv2.copyMakeBorder(image, top, bottom, left, right, cv2.BORDER_CONSTANT, value=0)
-        return image
+    def _pop_synced_image(self, queue, frame_time):
+        return self.bridge.imgmsg_to_cv2(self._pop_synced_message(queue, frame_time), "passthrough")
+
+    def _pop_collection_depth(self, queue, frame_time):
+        image = self._pop_synced_image(queue, frame_time)
+        if image.dtype != np.uint16:
+            raise ValueError(f"Expected uint16 depth image, got {image.dtype}")
+        if image.shape == (480, 640):
+            return image
+        # 旧相机只有 400 行有效深度，保留原版上下补零的位置和像素值。
+        if image.shape == (400, 640):
+            return cv2.copyMakeBorder(image, 40, 40, 0, 0, cv2.BORDER_CONSTANT, value=0)
+        raise ValueError(f"Expected 480x640 or 400x640 depth image (height x width), got {image.shape}")
 
     def _peek_latest_message(self, queue):
         return queue[-1]
@@ -286,10 +293,9 @@ class RosOperator:
         img_left_depth = None
         img_right_depth = None
         if self.args.use_depth_image:
-            border_padding = (40, 40, 0, 0)
-            img_front_depth = self._pop_synced_image(self.front_depth_image_queue, frame_time, border_padding)
-            img_left_depth = self._pop_synced_image(self.left_depth_image_queue, frame_time, border_padding)
-            img_right_depth = self._pop_synced_image(self.right_depth_image_queue, frame_time, border_padding)
+            img_front_depth = self._pop_collection_depth(self.front_depth_image_queue, frame_time)
+            img_left_depth = self._pop_collection_depth(self.left_depth_image_queue, frame_time)
+            img_right_depth = self._pop_collection_depth(self.right_depth_image_queue, frame_time)
 
         return (
             True,

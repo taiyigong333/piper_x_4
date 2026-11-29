@@ -53,7 +53,7 @@ cameras:
       rgb_camera.enable_auto_exposure: true
 ```
 
-`camera_defaults.ros_parameters` 为各相机提供公共设置，逐台的 `ros_parameters` 可覆盖它。字段名以相机驱动为准，可用 `ros2 param list /camera_f` 或 `/camera_l` 查询。D405 彩色流属于 `depth_module`，D435i 属于 `rgb_camera`。可在 YAML 里按相机设置深度流，启动参数 `depth:=true` 或 `false` 可临时统一打开或关闭。原版 HDF5 的 RGB 图像尺寸固定为 640×480。现阶段录制请使用 RGB。默认深度流为 640×480，旧录制器上下各补 40 行后会得到 640×560，写盘要求为 640×480。深度图可先用 ROS 话题检查，待尺寸处理对齐并验收后再开启 `use_depth_image`。
+`camera_defaults.ros_parameters` 为各相机提供公共设置，逐台的 `ros_parameters` 可覆盖它。字段名以相机驱动为准，可用 `ros2 param list /camera_f` 或 `/camera_l` 查询。D405 彩色流属于 `depth_module`，D435i 属于 `rgb_camera`。可在 YAML 里按相机设置深度流，启动参数 `depth:=true` 或 `false` 可临时统一打开或关闭。原版 HDF5 的 RGB 图像尺寸固定为 640×480。默认仅录 RGB。试录深度时，启动三台相机并启用深度流，确认三路深度话题均在更新，再在采集配置中设置 `use_depth_image: true`。录制器原样保存 640×480 的 uint16 深度帧；旧版 640×400 输入上下各补 40 行零。其他尺寸或类型会在取帧时报告错误。三相机深度实录尚待验收。
 
 ### 配置任务
 
