@@ -162,6 +162,17 @@ timeout --foreground 5 ros2 topic echo --no-daemon \
 
 两台并线时，运行 `python scripts/inspect_piper_arm.py can1` 可被动检查两组 Z 和目标帧计数。
 
+## 共线跟随的停止与恢复
+
+右主臂和右从臂设定角色并接回同一条 `can1` 后，主臂直接广播关节和夹爪目标，从臂接收后自动跟随。两臂姿态有差异时，从臂可能先追到主臂当前目标。停止录制、退出 ROS 节点或关闭电脑的 CAN 接口，只会停止电脑侧的采集或通信，两台臂仍可在共线上通信。
+
+- **停止当前跟随。** 停止拖动，待两台臂静止后按设备停机流程操作，再断开两臂之间的 CAN 通路。若出现非预期运动，使用工位急停。
+- **恢复共线跟随。** 按设备停机流程恢复接线，核对两台臂的起始姿态和角色。恢复运行后轻拖主臂，确认从臂跟随且主臂目标话题有数据，再录制。
+
+SDK 的角色设置、回零和恢复拖动接口各有独立用途。回零会主动运动，关节失能会改变保持力矩。当前共线部署的日常暂停和恢复通过上面的接线流程完成。[厂商主从与电机接口](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/docs/piper/piper_api.md#leader-follower-arm)
+
+如果工位需要由软件主动暂停和恢复跟随，需要把每对的主臂、从臂分接独立 CAN，由主机读取主臂并向从臂转发目标。单对需两路 CAN，双对需四路。这个方案尚待部署，在验收中需检查暂停后的从臂状态，以及恢复时两臂姿态差和目标是否新鲜。[功能说明](PIPER_AIO_FEATURES.md#控制拓扑)
+
 ## 阶段一检查单侧设备
 
 在两个终端分别运行，每个终端都从项目根目录开始。启动脚本自动读取本机覆盖。
@@ -270,6 +281,7 @@ python collect_data/replay_data.py --dataset_dir "$PWD/datasets" --task_name dem
 | 录制启动提示服务不可用 | 两侧 mode 0 是否使用了 `allow_teleop_services:=true`，固件档位和服务名是否匹配。可用 `ros2 service list` 查看。 |
 | CAN 已 UP，两侧话题都没有消息 | 用 `ip -s link show dev can0` 和 `ip -s link show dev can1` 比较数秒前后的 RX 包数。若均无增长，先现场检查供电、接线与设备工作状态。RX 增长后再核对报文 ID 和 ROS 话题。 |
 | `ros2 topic echo` 出现 `!rclpy.ok()` | 用 `ros2 daemon stop` 和 `ros2 daemon start` 重启命令行后台进程。也可给 `topic echo` 加 `--no-daemon` 并显式指定消息类型。 |
+| 停止 ROS 后从臂仍在跟随 | 原厂联动经两臂之间的 CAN 直连。按停止与恢复流程隔离两臂的 CAN 通路。[共线跟随操作](#共线跟随的停止与恢复) |
 | 从臂有反馈，主臂话题没有消息 | 核对物理侧别和主臂是否进入原厂联动示教。只读检查同一 CAN 是否出现 `0x155`～`0x157` 与 `0x159`。 |
 | 出现 `syn fail` 或保存时显示 0 帧 | 查看日志中 `missing=` 和 `stale=`，确认三路 RGB、两路主臂目标及两侧从臂关节和位姿话题都在持续更新。 |
 | 回放提示左右话题尚未连接 | 检查两侧 mode 1 订阅是否已启动，以及关节或末端模式的指令话题与回放配置是否匹配。 |
