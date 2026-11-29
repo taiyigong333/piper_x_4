@@ -1,11 +1,18 @@
 # coding=utf-8
 import argparse
 import os
+import sys
 
 import cv2
 import h5py
 import matplotlib.pyplot as plt
 import numpy as np
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.append(PROJECT_ROOT)
+
+from hdf5_layout import ARM_SIDES, read_episode_side, split_arm_values
 
 ARM_STATE_NAMES = [
     "joint0",
@@ -36,14 +43,15 @@ def load_hdf5(dataset_dir, dataset_name):
         qpos = root["/observations/qpos"][()]
         action = root["/action"][()]
         eef_pose = root["/observations/eef_pose"][()]
+        side = read_episode_side(root, qpos, action, eef_pose)
         image_dict = {
             cam_name: root[f"/observations/images/{cam_name}"][()] for cam_name in root["/observations/images"].keys()
         }
 
-    return qpos, action, eef_pose, image_dict
+    return qpos, action, eef_pose, image_dict, side
 
 
-def save_video(image_dict, action, dt, video_path):
+def save_video(image_dict, action, dt, video_path, sides):
     cam_names = list(image_dict.keys())
     merged_video = np.concatenate([image_dict[cam_name] for cam_name in cam_names], axis=2)
 
@@ -56,14 +64,8 @@ def save_video(image_dict, action, dt, video_path):
         writer.write(image)
         cv2.imshow("images", image)
         cv2.waitKey(max(1, int(dt * 1000)))
-        print(
-            "frame:",
-            frame_idx,
-            "left_action:",
-            np.round(action[frame_idx][:7], 3),
-            "right_action:",
-            np.round(action[frame_idx][7:], 3),
-        )
+        targets = {f"{side}_action": np.round(values, 3) for side, values in split_arm_values(action[frame_idx], sides)}
+        print("frame:", frame_idx, targets)
 
     writer.release()
     cv2.destroyAllWindows()
@@ -90,8 +92,8 @@ def _plot_series(series_list, labels, names, plot_path, title_prefix, colors):
     print(f"Saved plot to: {plot_path}")
 
 
-def visualize_joints(qpos, action, plot_path):
-    joint_names = [name + "_left" for name in ARM_STATE_NAMES] + [name + "_right" for name in ARM_STATE_NAMES]
+def visualize_joints(qpos, action, plot_path, sides):
+    joint_names = [f"{name}_{side}" for side in sides for name in ARM_STATE_NAMES]
     _plot_series(
         [qpos, action],
         ["qpos", "action"],
@@ -102,8 +104,8 @@ def visualize_joints(qpos, action, plot_path):
     )
 
 
-def visualize_eef(eef_pose, plot_path):
-    eef_names = [name + "_left" for name in EEF_STATE_NAMES] + [name + "_right" for name in EEF_STATE_NAMES]
+def visualize_eef(eef_pose, plot_path, sides):
+    eef_names = [f"{name}_{side}" for side in sides for name in EEF_STATE_NAMES]
     _plot_series([eef_pose], ["eef_pose"], eef_names, plot_path, "EEF", ["royalblue"])
 
 
@@ -112,17 +114,19 @@ def main(args):
     dataset_name = f"episode_{args.episode_idx}"
     dt = 1.0 / args.frame_rate
 
-    qpos, action, eef_pose, image_dict = load_hdf5(dataset_dir, dataset_name)
-    print("hdf5 loaded!!")
+    qpos, action, eef_pose, image_dict, arm_side = load_hdf5(dataset_dir, dataset_name)
+    sides = ARM_SIDES[arm_side]
+    print(f"HDF5 arm_side={arm_side}")
 
     save_video(
         image_dict,
         action,
         dt,
         video_path=os.path.join(dataset_dir, dataset_name + "_video.mp4"),
+        sides=sides,
     )
-    visualize_joints(qpos, action, plot_path=os.path.join(dataset_dir, dataset_name + "_qpos.png"))
-    visualize_eef(eef_pose, plot_path=os.path.join(dataset_dir, dataset_name + "_eef_pose.png"))
+    visualize_joints(qpos, action, plot_path=os.path.join(dataset_dir, dataset_name + "_qpos.png"), sides=sides)
+    visualize_eef(eef_pose, plot_path=os.path.join(dataset_dir, dataset_name + "_eef_pose.png"), sides=sides)
 
 
 if __name__ == "__main__":

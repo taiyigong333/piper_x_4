@@ -16,6 +16,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
+from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side, split_arm_values
 from piper_config import parse_workflow
 from ros_runtime import WallRate
 
@@ -30,113 +31,64 @@ def load_hdf5(dataset_dir, dataset_name):
         action = root["/action"][()]
         eef_pose = root["/observations/eef_pose"][()]
 
-    return qpos, action, eef_pose
+        side = read_episode_side(root, qpos, action, eef_pose)
+
+    return action, eef_pose, side
 
 
-def publish_joint_replay(
-    joint_state_msg,
-    timestamp,
-    action,
-    joint_left_publisher,
-    joint_right_publisher,
-):
-    joint_state_msg.header.stamp = timestamp
-
-    joint_state_msg.position = action[:7].tolist()
-    joint_left_publisher.publish(joint_state_msg)
-
-    joint_state_msg.position = action[7:].tolist()
-    joint_right_publisher.publish(joint_state_msg)
+def publish_joint_replay(publisher, msg, timestamp, positions):
+    msg.header.stamp = timestamp
+    msg.position = positions.tolist()
+    publisher.publish(msg)
 
 
-def publish_eef_replay(left_publisher, right_publisher, eef_pose):
-    # HDF5 数组是 NumPy float32，ROS 2 生成的消息字段要求 Python float。
-    eef_pose = list(map(float, eef_pose))
-    left_msg = PosCmd()
-    left_msg.x = eef_pose[0]
-    left_msg.y = eef_pose[1]
-    left_msg.z = eef_pose[2]
-    left_msg.roll = eef_pose[3]
-    left_msg.pitch = eef_pose[4]
-    left_msg.yaw = eef_pose[5]
-    left_msg.gripper = eef_pose[6]
-    left_msg.mode1 = 0
-    left_msg.mode2 = 0
-    left_publisher.publish(left_msg)
-
-    right_msg = PosCmd()
-    right_msg.x = eef_pose[7]
-    right_msg.y = eef_pose[8]
-    right_msg.z = eef_pose[9]
-    right_msg.roll = eef_pose[10]
-    right_msg.pitch = eef_pose[11]
-    right_msg.yaw = eef_pose[12]
-    right_msg.gripper = eef_pose[13]
-    right_msg.mode1 = 0
-    right_msg.mode2 = 0
-    right_publisher.publish(right_msg)
+def publish_eef_replay(publisher, eef_pose):
+    # ROS 2 生成的消息字段要求 Python float。
+    x, y, z, roll, pitch, yaw, gripper = map(float, eef_pose)
+    publisher.publish(PosCmd(
+        x=x, y=y, z=z, roll=roll, pitch=pitch, yaw=yaw, gripper=gripper,
+        mode1=0, mode2=0,
+    ))
 
 
 def replay(node, args):
     dataset_dir = os.path.join(args.dataset_dir, args.task_name)
     dataset_name = f"episode_{args.episode_idx}"
-    _, actions, eef_poses = load_hdf5(dataset_dir, dataset_name)
+    actions, eef_poses, arm_side = load_hdf5(dataset_dir, dataset_name)
     if len(actions) == 0:
         return
 
-    if args.replay_mode == "joint":
-        msg_type = JointState
-        topics = (args.control_arm_left_topic, args.control_arm_right_topic)
-        joint_state_msg = JointState(
-            name=["joint0", "joint1", "joint2", "joint3", "joint4", "joint5", "joint6"],
-        )
-    else:
-        msg_type = PosCmd
-        topics = (args.control_arm_left_pose_topic, args.control_arm_right_pose_topic)
-    left_publisher, right_publisher = (node.create_publisher(msg_type, topic, 10) for topic in topics)
-    selected = (left_publisher, right_publisher)
-    # 等待两侧 DDS 发现后再发首帧，避免回放开始时丢掉一侧动作。
+    sides = ARM_SIDES[arm_side]
+    joint_mode = args.replay_mode == "joint"
+    msg_type = JointState if joint_mode else PosCmd
+    topic_fields = "control_arm_{}_topic" if joint_mode else "control_arm_{}_pose_topic"
+    topics = {side: getattr(args, topic_fields.format(side)) for side in sides}
+    publishers = {side: node.create_publisher(msg_type, topic, 10) for side, topic in topics.items()}
+    if joint_mode:
+        joint_msg = JointState(name=[f"joint{i}" for i in range(ARM_WIDTH)])
+
+    print(f"HDF5 arm_side={arm_side}, replay_mode={args.replay_mode}", flush=True)
+    # 等待文件对应侧的 DDS 订阅，避免首帧丢失。
     deadline = time.monotonic() + 5.0
-    while rclpy.ok() and not all(pub.get_subscription_count() for pub in selected):
+    while rclpy.ok() and not all(pub.get_subscription_count() for pub in publishers.values()):
         if time.monotonic() >= deadline:
-            raise RuntimeError("左右回放话题尚未连接，请检查 mode 1 节点")
+            missing = [topics[side] for side, pub in publishers.items() if not pub.get_subscription_count()]
+            raise RuntimeError(f"回放话题尚未连接，请检查对应侧 mode 1 节点：{', '.join(missing)}")
         time.sleep(0.05)
 
     rate = WallRate(args.frame_rate)
-
-    for index in range(len(actions)):
+    values = actions if joint_mode else eef_poses
+    for frame in values:
         if not rclpy.ok():
             break
-
-        if args.replay_mode == "joint":
-            publish_joint_replay(
-                joint_state_msg,
-                node.get_clock().now().to_msg(),
-                actions[index],
-                left_publisher,
-                right_publisher,
-            )
-            print(
-                "joint replay",
-                "left_action:",
-                np.round(actions[index][:7], 4),
-                "right_action:",
-                np.round(actions[index][7:], 4),
-            )
-        else:
-            publish_eef_replay(
-                left_publisher,
-                right_publisher,
-                eef_poses[index],
-            )
-            print(
-                "eef replay",
-                "left_eef:",
-                np.round(eef_poses[index][:7], 4),
-                "right_eef:",
-                np.round(eef_poses[index][7:], 4),
-            )
-
+        if joint_mode:
+            stamp = node.get_clock().now().to_msg()
+        for side, target in split_arm_values(frame, sides):
+            if joint_mode:
+                publish_joint_replay(publishers[side], joint_msg, stamp, target)
+            else:
+                publish_eef_replay(publishers[side], target)
+            print(f"{args.replay_mode} replay {side}:", np.round(target, 4))
         rate.sleep()
 
 

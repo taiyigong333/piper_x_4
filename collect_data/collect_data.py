@@ -16,6 +16,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
+from hdf5_layout import ARM_SIDES, ARM_WIDTH
 from piper_config import parse_workflow
 from ros_operator import RosOperator
 
@@ -77,10 +78,13 @@ def call_trigger_service(node, service_name, timeout):
 
 
 def configure_zero_mode(args, node):
-    if args.fix_zero != "left":
-        call_trigger_service(node, args.restore_arm_left_service, args.zero_arm_service_timeout)
-    if args.fix_zero != "right":
-        call_trigger_service(node, args.restore_arm_right_service, args.zero_arm_service_timeout)
+    if args.side != "both" and args.fix_zero == "none":
+        # 单侧已在原厂联动模式时，采集器只订阅数据。
+        return
+    for side in ARM_SIDES[args.side]:
+        if args.fix_zero != side:
+            service = getattr(args, f"restore_arm_{side}_service")
+            call_trigger_service(node, service, args.zero_arm_service_timeout)
     if args.fix_zero == "none":
         return
 
@@ -94,6 +98,7 @@ def configure_zero_mode(args, node):
 
 def save_data(args, timesteps, actions, dataset_path):
     data_size = len(actions)
+    arm_width = ARM_WIDTH * len(ARM_SIDES[args.side])
     data_dict = {
         "/observations/qpos": [],
         "/observations/qvel": [],
@@ -127,6 +132,7 @@ def save_data(args, timesteps, actions, dataset_path):
 
     t0 = time.time()
     with h5py.File(dataset_path + ".hdf5", "w", rdcc_nbytes=1024**2 * 2) as root:
+        root.attrs["arm_side"] = args.side
         obs = root.create_group("observations")
         image = obs.create_group("images")
         for cam_name in args.camera_names:
@@ -146,11 +152,11 @@ def save_data(args, timesteps, actions, dataset_path):
                     chunks=(1, 480, 640),
                 )
 
-        _ = obs.create_dataset("qpos", (data_size, 14), dtype="f4")
-        _ = obs.create_dataset("qvel", (data_size, 14), dtype="f4")
-        _ = obs.create_dataset("effort", (data_size, 14), dtype="f4")
-        _ = obs.create_dataset("eef_pose", (data_size, 14), dtype="f4")
-        _ = root.create_dataset("action", (data_size, 14), dtype="f4")
+        _ = obs.create_dataset("qpos", (data_size, arm_width), dtype="f4")
+        _ = obs.create_dataset("qvel", (data_size, arm_width), dtype="f4")
+        _ = obs.create_dataset("effort", (data_size, arm_width), dtype="f4")
+        _ = obs.create_dataset("eef_pose", (data_size, arm_width), dtype="f4")
+        _ = root.create_dataset("action", (data_size, arm_width), dtype="f4")
         _ = root.create_dataset("collect", (data_size,), dtype=h5py.string_dtype(encoding="utf-8"))
 
         # data_dict write into h5py.File
@@ -165,6 +171,7 @@ def get_arguments(argv=None):
     parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
     parser.add_argument("--episode_idx", type=int, help="Starting episode index. Use 0 for automatic numbering.")
     parser.add_argument("--frame_rate", type=int, help="Collection rate in Hz.")
+    parser.add_argument("--side", choices=tuple(ARM_SIDES), type=str, help="Arm pair(s) to record.")
     parser.add_argument("--camera_names", nargs="+", type=str, help="Image keys in front, left, right order.")
     parser.add_argument("--use_depth_image", action=argparse.BooleanOptionalAction, help="Record depth images.")
 
@@ -189,7 +196,17 @@ def get_arguments(argv=None):
     parser.add_argument("--restore_arm_right_service", type=str, help="Restore right leader-follower mode.")
     parser.add_argument("--zero_arm_service_timeout", type=float, help="Service timeout in seconds.")
     parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
-    return parse_workflow(parser, "collection", argv)
+    args = parse_workflow(parser, "collection", argv)
+    if len(args.camera_names) != 3 or len(set(args.camera_names)) != 3:
+        parser.error("--camera_names 需要三个不同的键，按全局、左腕、右腕顺序排列")
+    if args.fix_zero != "none" and args.fix_zero not in ARM_SIDES[args.side]:
+        parser.error("--fix_zero 必须指定当前录制的侧别，或使用 none")
+    # 先按配置的固定槽位取名，再让订阅、组帧和写盘使用同一组相机。
+    args.camera_names = [
+        name for view, name in zip(("front", "left", "right"), args.camera_names)
+        if view == "front" or view in ARM_SIDES[args.side]
+    ]
+    return args
 
 
 def get_next_episode_idx(dataset_dir):
@@ -211,8 +228,6 @@ def get_next_episode_idx(dataset_dir):
 
 def main():
     args = get_arguments()
-    if len(args.camera_names) != 3:
-        raise ValueError("--camera_names must contain exactly 3 names for front/left/right cameras.")
     dataset_dir = os.path.join(args.dataset_dir, args.task_name)
 
     # Create dataset directory if it doesn't exist
@@ -246,7 +261,7 @@ def main():
         print("\033[32m========================================\033[0m\n")
 
         while rclpy.ok():
-            print(f"\n\033[36m>>> Episode {current_episode_idx} ready <<<\033[0m")
+            print(f"\n\033[36m>>> Episode {current_episode_idx} [{args.side}] ready <<<\033[0m")
             print("\033[33mPress ENTER to start recording...\033[0m", end="", flush=True)
 
             # Wait for Enter key to start

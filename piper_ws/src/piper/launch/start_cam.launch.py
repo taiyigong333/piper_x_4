@@ -10,7 +10,12 @@ def camera_nodes(context):
     settings = load_config("cameras", LaunchConfiguration("config").perform(context))
     config = settings["cameras"]
     selection = LaunchConfiguration("cameras").perform(context)
-    roles = ("front", "left", "right") if selection == "all" else ("front", "left")
+    roles = {
+        "first": ("front", "left"),
+        "left": ("front", "left"),
+        "right": ("front", "right"),
+        "all": ("front", "left", "right"),
+    }[selection]
     serials = [str(config[role]["serial"] or "") for role in roles]
     if not all(serials) or len(set(serials)) != len(serials):
         raise ValueError("请为每台启用的相机填写不同的序列号")
@@ -43,7 +48,7 @@ def camera_nodes(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("config", default_value="", description="覆盖默认 cameras.yaml"),
-        DeclareLaunchArgument("cameras", default_value="first", choices=["first", "all"]),
+        DeclareLaunchArgument("cameras", default_value="first", choices=["first", "left", "right", "all"]),
         DeclareLaunchArgument("depth", default_value="config", choices=["config", "false", "true"]),
         OpaqueFunction(function=camera_nodes),
     ])

@@ -13,7 +13,26 @@ from piper_msgs.msg import PosCmd
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Bool, Header, Int32, String
 
+from hdf5_layout import ARM_SIDES
 from ros_runtime import BackgroundExecutor, WallRate
+
+
+# 保留 get_collection_frame 的字段顺序，同时从同一份定义创建订阅和同步队列。
+# 每项依次为话题配置字段前缀、队列名、消息类型、侧别。
+COLLECTION_STREAMS = (
+    ("img_front", "front_image_queue", Image, "front"),
+    ("img_left", "left_image_queue", Image, "left"),
+    ("img_right", "right_image_queue", Image, "right"),
+    ("img_front_depth", "front_depth_image_queue", Image, "front"),
+    ("img_left_depth", "left_depth_image_queue", Image, "left"),
+    ("img_right_depth", "right_depth_image_queue", Image, "right"),
+    ("follower_arm_left", "follower_left_arm_queue", JointState, "left"),
+    ("follower_arm_right", "follower_right_arm_queue", JointState, "right"),
+    ("follower_arm_left_pose", "follower_arm_left_pose_queue", PosCmd, "left"),
+    ("follower_arm_right_pose", "follower_arm_right_pose_queue", PosCmd, "right"),
+    ("leader_arm_left", "leader_left_arm_queue", JointState, "left"),
+    ("leader_arm_right", "leader_right_arm_queue", JointState, "right"),
+)
 
 
 class RosOperator:
@@ -31,6 +50,14 @@ class RosOperator:
             raise ValueError(f"Unsupported RosOperator mode: {mode}")
         self.mode = mode
         self.is_dagger = mode == "dagger"
+        if mode == "collection":
+            self.collection_sides = ARM_SIDES[getattr(args, "side", "both")]
+            self.collection_streams = {
+                name: (queue, msg_type)
+                for name, queue, msg_type, side in COLLECTION_STREAMS
+                if (side == "front" or side in self.collection_sides)
+                and (args.use_depth_image or not name.endswith("_depth"))
+            }
         self.bridge = CvBridge()
 
         self.follower_arm_left_publisher = None
@@ -52,6 +79,8 @@ class RosOperator:
         self.node.destroy_node()
 
     def _queue_attribute_names(self):
+        if self.mode == "collection":
+            return [queue for queue, _ in self.collection_streams.values()]
         queue_names = [
             "front_image_queue",
             "left_image_queue",
@@ -69,29 +98,9 @@ class RosOperator:
                 ]
             )
 
-        if self.mode == "collection":
-            queue_names.extend(
-                [
-                    "leader_left_arm_queue",
-                    "leader_right_arm_queue",
-                    "follower_arm_left_pose_queue",
-                    "follower_arm_right_pose_queue",
-                ]
-            )
-        else:
-            queue_names.extend(
-                [
-                    "follower_arm_left_pose_queue",
-                    "follower_arm_right_pose_queue",
-                ]
-            )
-            if self.is_dagger:
-                queue_names.extend(
-                    [
-                        "leader_left_arm_queue",
-                        "leader_right_arm_queue",
-                    ]
-                )
+        queue_names.extend(["follower_arm_left_pose_queue", "follower_arm_right_pose_queue"])
+        if self.is_dagger:
+            queue_names.extend(["leader_left_arm_queue", "leader_right_arm_queue"])
         return queue_names
 
     def _init_queues(self):
@@ -228,28 +237,6 @@ class RosOperator:
             )
         return camera_queues
 
-    def _collection_stream_map(self):
-        stream_map = {
-            "img_front": self.front_image_queue,
-            "img_left": self.left_image_queue,
-            "img_right": self.right_image_queue,
-            "leader_arm_left": self.leader_left_arm_queue,
-            "leader_arm_right": self.leader_right_arm_queue,
-            "follower_arm_left": self.follower_left_arm_queue,
-            "follower_arm_right": self.follower_right_arm_queue,
-            "follower_arm_left_pose": self.follower_arm_left_pose_queue,
-            "follower_arm_right_pose": self.follower_arm_right_pose_queue,
-        }
-        if self.args.use_depth_image:
-            stream_map.update(
-                {
-                    "img_front_depth": self.front_depth_image_queue,
-                    "img_left_depth": self.left_depth_image_queue,
-                    "img_right_depth": self.right_depth_image_queue,
-                }
-            )
-        return stream_map
-
     def _inference_stream_map(self):
         stream_map = {
             "img_front": self.front_image_queue,
@@ -271,49 +258,30 @@ class RosOperator:
         return stream_map
 
     def get_collection_frame(self):
-        stream_map = self._collection_stream_map()
+        stream_map = {
+            name: getattr(self, queue) for name, (queue, _) in self.collection_streams.items()
+        }
         if any(len(queue) == 0 for queue in stream_map.values()):
             return False, self._format_sync_failure(stream_map)
 
-        frame_time = self._resolve_frame_time(self._camera_queues())
+        frame_time = self._resolve_frame_time(
+            queue for name, queue in stream_map.items() if name.startswith("img_")
+        )
         if not self._validate_stream_sync(stream_map, frame_time):
             return False, self._format_sync_failure(stream_map, frame_time)
 
-        img_front = self._pop_synced_image(self.front_image_queue, frame_time)
-        img_left = self._pop_synced_image(self.left_image_queue, frame_time)
-        img_right = self._pop_synced_image(self.right_image_queue, frame_time)
-        leader_arm_left = self._pop_synced_message(self.leader_left_arm_queue, frame_time)
-        leader_arm_right = self._pop_synced_message(self.leader_right_arm_queue, frame_time)
-        follower_arm_left = self._pop_synced_message(self.follower_left_arm_queue, frame_time)
-        follower_arm_right = self._pop_synced_message(self.follower_right_arm_queue, frame_time)
-        _, follower_arm_left_pose = self._pop_synced_message(self.follower_arm_left_pose_queue, frame_time)
-        _, follower_arm_right_pose = self._pop_synced_message(self.follower_arm_right_pose_queue, frame_time)
+        frame = {}
+        for name, queue in stream_map.items():
+            _, msg_type = self.collection_streams[name]
+            if name.endswith("_depth"):
+                frame[name] = self._pop_collection_depth(queue, frame_time)
+            elif msg_type is Image:
+                frame[name] = self._pop_synced_image(queue, frame_time)
+            else:
+                msg = self._pop_synced_message(queue, frame_time)
+                frame[name] = msg[1] if msg_type is PosCmd else msg
 
-        img_front_depth = None
-        img_left_depth = None
-        img_right_depth = None
-        if self.args.use_depth_image:
-            img_front_depth = self._pop_collection_depth(self.front_depth_image_queue, frame_time)
-            img_left_depth = self._pop_collection_depth(self.left_depth_image_queue, frame_time)
-            img_right_depth = self._pop_collection_depth(self.right_depth_image_queue, frame_time)
-
-        return (
-            True,
-            (
-                img_front,
-                img_left,
-                img_right,
-                img_front_depth,
-                img_left_depth,
-                img_right_depth,
-                follower_arm_left,
-                follower_arm_right,
-                follower_arm_left_pose,
-                follower_arm_right_pose,
-                leader_arm_left,
-                leader_arm_right,
-            ),
-        )
+        return True, tuple(frame.get(name) for name, _, _, _ in COLLECTION_STREAMS)
 
     def get_inference_frame(self):
         stream_map = self._inference_stream_map()
@@ -456,6 +424,13 @@ class RosOperator:
         node_name = "record_episodes" if self.mode == "collection" else "joint_state_publisher"
         self.node = Node(node_name)
 
+        if self.mode == "collection":
+            self._register_subscribers(
+                (getattr(self.args, f"{name}_topic"), msg_type, self._make_queue_callback(queue, msg_type is PosCmd))
+                for name, (queue, msg_type) in self.collection_streams.items()
+            )
+            return
+
         subscriber_specs = [
             (self.args.img_front_topic, Image, self._make_queue_callback("front_image_queue")),
             (self.args.img_left_topic, Image, self._make_queue_callback("left_image_queue")),
@@ -472,45 +447,27 @@ class RosOperator:
                 ]
             )
 
-        if self.mode == "collection":
+        subscriber_specs.extend(
+            [
+                (
+                    self.args.follower_arm_left_pose_topic,
+                    PosCmd,
+                    self._make_queue_callback("follower_arm_left_pose_queue", True),
+                ),
+                (
+                    self.args.follower_arm_right_pose_topic,
+                    PosCmd,
+                    self._make_queue_callback("follower_arm_right_pose_queue", True),
+                ),
+            ]
+        )
+        if self.is_dagger:
             subscriber_specs.extend(
                 [
                     (self.args.leader_arm_left_topic, JointState, self._make_queue_callback("leader_left_arm_queue")),
                     (self.args.leader_arm_right_topic, JointState, self._make_queue_callback("leader_right_arm_queue")),
-                    (
-                        self.args.follower_arm_left_pose_topic,
-                        PosCmd,
-                        self._make_queue_callback("follower_arm_left_pose_queue", True),
-                    ),
-                    (
-                        self.args.follower_arm_right_pose_topic,
-                        PosCmd,
-                        self._make_queue_callback("follower_arm_right_pose_queue", True),
-                    ),
                 ]
             )
-        else:
-            subscriber_specs.extend(
-                [
-                    (
-                        self.args.follower_arm_left_pose_topic,
-                        PosCmd,
-                        self._make_queue_callback("follower_arm_left_pose_queue", True),
-                    ),
-                    (
-                        self.args.follower_arm_right_pose_topic,
-                        PosCmd,
-                        self._make_queue_callback("follower_arm_right_pose_queue", True),
-                    ),
-                ]
-            )
-            if self.is_dagger:
-                subscriber_specs.extend(
-                    [
-                        (self.args.leader_arm_left_topic, JointState, self._make_queue_callback("leader_left_arm_queue")),
-                        (self.args.leader_arm_right_topic, JointState, self._make_queue_callback("leader_right_arm_queue")),
-                    ]
-                )
 
         self._register_subscribers(subscriber_specs)
 
@@ -588,7 +545,6 @@ class RosOperator:
                 rate.sleep()
                 continue
 
-            count += 1
             (
                 img_front,
                 img_left,
@@ -604,47 +560,22 @@ class RosOperator:
                 leader_arm_right,
             ) = result
 
-            observation = {
-                "images": {
-                    self.args.camera_names[0]: img_front,
-                    self.args.camera_names[1]: img_left,
-                    self.args.camera_names[2]: img_right,
-                }
-            }
+            rgb = (image for image in (img_front, img_left, img_right) if image is not None)
+            observation = {"images": dict(zip(self.args.camera_names, rgb))}
             if self.args.use_depth_image:
-                observation["images_depth"] = {
-                    self.args.camera_names[0]: img_front_depth,
-                    self.args.camera_names[1]: img_left_depth,
-                    self.args.camera_names[2]: img_right_depth,
-                }
+                depth = (image for image in (img_front_depth, img_left_depth, img_right_depth) if image is not None)
+                observation["images_depth"] = dict(zip(self.args.camera_names, depth))
 
-            qpos = np.concatenate((np.array(follower_arm_left.position), np.array(follower_arm_right.position)), axis=0)
-            qvel = np.concatenate((np.array(follower_arm_left.velocity), np.array(follower_arm_right.velocity)), axis=0)
-            effort = np.concatenate((np.array(follower_arm_left.effort), np.array(follower_arm_right.effort)), axis=0)
-            action = np.concatenate((np.array(leader_arm_left.position), np.array(leader_arm_right.position)), axis=0)
-            eef_pose = self.build_follower_arm_pose(
-                follower_arm_left_pose,
-                follower_arm_right_pose,
-                follower_arm_left,
-                follower_arm_right,
-            )
-
-            fixed_zero_arms = {self.args.fix_zero} if self.args.fix_zero in {"left", "right"} else set()
+            followers = {"left": follower_arm_left, "right": follower_arm_right}
+            poses = {"left": follower_arm_left_pose, "right": follower_arm_right_pose}
+            leaders = {"left": leader_arm_left, "right": leader_arm_right}
             zero_value_checks = []
-            if "left" not in fixed_zero_arms:
-                zero_value_checks.extend(
-                    [
-                        ("follower_arm_left.position", np.array(follower_arm_left.position)),
-                        ("leader_arm_left.position", np.array(leader_arm_left.position)),
-                    ]
-                )
-            if "right" not in fixed_zero_arms:
-                zero_value_checks.extend(
-                    [
-                        ("follower_arm_right.position", np.array(follower_arm_right.position)),
-                        ("leader_arm_right.position", np.array(leader_arm_right.position)),
-                    ]
-                )
+            for side in self.collection_sides:
+                if side != self.args.fix_zero:
+                    zero_value_checks.extend((
+                        (f"follower_arm_{side}.position", followers[side].position),
+                        (f"leader_arm_{side}.position", leaders[side].position),
+                    ))
             zero_value_error = self._format_zero_value_failure(zero_value_checks)
             if zero_value_error:
                 warning = f"arm data invalid: {zero_value_error}"
@@ -655,10 +586,17 @@ class RosOperator:
                 continue
 
             last_warning = None
-            observation["qpos"] = qpos
-            observation["qvel"] = qvel
-            observation["effort"] = effort
-            observation["eef_pose"] = eef_pose
+            for key, field in (("qpos", "position"), ("qvel", "velocity"), ("effort", "effort")):
+                observation[key] = np.concatenate(
+                    [getattr(followers[side], field) for side in self.collection_sides]
+                )
+            observation["eef_pose"] = np.concatenate([
+                self._build_single_arm_pose(poses[side], followers[side]) for side in self.collection_sides
+            ])
+            action = np.concatenate([leaders[side].position for side in self.collection_sides])
+
+            # 只在通过校验后计数，首个有效观测与下一有效帧的目标配对。
+            count += 1
 
             if count == 1:
                 timesteps.append(

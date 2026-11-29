@@ -3,6 +3,8 @@ task_name: null
 dataset_dir: ""
 episode_idx: 0
 frame_rate: 30
+# both 录两对主从，left/right 只录所选侧及全局和该侧腕相机。
+side: both
 
 # 原版 HDF5 的图像键按全局、左腕、右腕排列。
 camera_names: [cam_high, cam_left_wrist, cam_right_wrist]
