@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Piper 示教数据查看</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff3f5;color:#172e43;font:16px system-ui,sans-serif}main{max-width:1460px;margin:auto;padding:24px}h1{font-size:26px}h2{font-size:18px}nav,section,article{background:white;border:1px solid #cbd8df;border-radius:10px;padding:14px;margin:12px 0}nav,.controls,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}button,select{border:1px solid #9aaeb9;background:white;border-radius:5px;padding:7px;color:inherit}button{cursor:pointer}input{flex:1;min-width:100px;accent-color:#17796a}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px}figure{margin:0}figure img{width:100%;background:#203344;aspect-ratio:4/3;object-fit:contain}figcaption,output{font:14px system-ui;color:#415b69}canvas{width:100%;height:130px}pre{white-space:pre-wrap;font:14px/1.7 monospace}article{margin:0}#status{color:#9b3821}
+</style>
+<main><h1>Piper 示教数据查看</h1>
+<nav><label>任务 <select id="task"></select></label><label>录制段 <select id="ep"></select></label><button id="refresh">刷新列表</button></nav>
+<p role="status" id="status"></p><div id="detail" hidden>
+<section><div class="controls"><button id="prev">上一帧</button><button id="play">播放</button><button id="next">下一帧</button><input id="slider" aria-label="帧号" type="range" min="0" value="0"><output id="frame"></output></div></section>
+<section><h2>相机画面</h2><div id="cameras" class="grid"></div></section>
+<section><div class="row"><h2>机械臂轨迹</h2><label>曲线分量 <select id="axis"></select></label></div><p>每行对应一个 HDF5 样本：从臂显示当前观测，主臂显示下一有效时刻的目标。</p><div id="cards" class="grid"></div></section></div></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+let paths=[], info, generation=0, request=0, playing=false, timer, cards=[], pictures=[];
+const taskOf=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')):'.';
+const sides={left:'左',right:'右'};
+const url=(route,args={})=>'/'+route+'?'+new URLSearchParams({file:el('ep').value,...args});
+async function json(route,args){const r=await fetch(url(route,args));if(!r.ok)throw Error(await r.text().then(s=>new DOMParser().parseFromString(s,'text/html').body.textContent.trim()));return r.json()}
+function stop(){playing=false;clearTimeout(timer);el('play').textContent='播放'}
+function fail(e){stop();el('status').textContent='读取失败：'+e.message}
+function options(node,values,label){node.replaceChildren(...values.map(v=>new Option(label(v),v)))}
+async function refresh(){
+  const old=el('task').value;
+  try{paths=await json('episodes');const tasks=[...new Set(paths.map(taskOf))];options(el('task'),tasks,v=>v);if(tasks.includes(old))el('task').value=old;selectTask()}catch(e){fail(e)}
+}
+function selectTask(){
+  const old=el('ep').value, files=paths.filter(p=>taskOf(p)===el('task').value).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  options(el('ep'),files,v=>v.split('/').pop());if(files.includes(old))el('ep').value=old;openEpisode()
+}
+function element(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
+async function openEpisode(){
+  stop();const id=++generation;++request;info=null;el('detail').hidden=true;el('status').textContent='';
+  if(!el('ep').value){el('status').textContent='目录中没有 episode_*.hdf5';return}
+  try{
+    const result=await json('info');if(id!==generation)return;info=result;
+    el('slider').max=info.frames-1;el('slider').value=0;
+    el('cameras').replaceChildren();el('cards').replaceChildren();cards=[];
+    pictures=Object.entries(info.cameras).map(([key,name])=>{const fig=element('figure',''),img=new Image();fig.append(img,element('figcaption',name));el('cameras').append(fig);return {key,fig,img}});
+    for(const [sideIndex,side] of info.sides.entries())for(const label of Object.keys(info.series)){
+      const box=element('article',''),canvas=element('canvas',''),readout=element('pre','');canvas.width=700;canvas.height=150;
+      box.append(element('h2',sides[side]+label),canvas,readout);el('cards').append(box);
+      cards.push({canvas,readout,label,offset:sideIndex*info.width})
+    }
+    el('detail').hidden=false;await show()
+  }catch(e){if(id===generation)fail(e)}
+}
+function chart(card,index){
+  const {canvas,label,offset}=card,axis=Number(el('axis').value),v=info.series[label].map(r=>r[offset+axis]);
+  const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
+  const finite=v.filter(Number.isFinite);if(!finite.length)return;
+  const lo=Math.min(...finite),hi=Math.max(...finite),span=hi-lo||1;
+  const x=i=>4+i/Math.max(info.frames-1,1)*(w-8),y=n=>hi===lo?h/2:8+(hi-n)/span*(h-16);
+  ctx.strokeStyle=label.startsWith('主')?'#17796a':'#3762a6';ctx.lineWidth=2;ctx.beginPath();let pen=false;
+  v.forEach((n,k)=>{if(!Number.isFinite(n)){pen=false;return}ctx[pen?'lineTo':'moveTo'](x(info.indices[k]),y(n));pen=true});ctx.stroke();
+  ctx.font='18px sans-serif';ctx.fillStyle='#415b69';ctx.fillText(hi.toFixed(3),6,19);if(hi!==lo)ctx.fillText(lo.toFixed(3),6,h-2);
+  ctx.strokeStyle='#b64623';ctx.beginPath();ctx.moveTo(x(index),0);ctx.lineTo(x(index),h);ctx.stroke()
+}
+async function show(){
+  if(!info)return;clearTimeout(timer);const i=Number(el('slider').value),id=++request;
+  try{
+    const [values,images]=await Promise.all([json('values',{i}),Promise.all(pictures.map(async p=>{const img=new Image();img.src=url('image',{i,camera:p.key});await img.decode();return img}))]);
+    if(id!==request)return;
+    pictures.forEach((p,k)=>{p.img.replaceWith(images[k]);p.img=images[k]});
+    for(const card of cards){
+      const vals=values[card.label].slice(card.offset,card.offset+info.width);
+      const names=card.label.includes('末端')?['X','Y','Z','Roll','Pitch','Yaw','夹爪']:['J1','J2','J3','J4','J5','J6','夹爪'];
+      const unit=k=>card.label.includes('力反馈')?(k===6?' N':''):card.label.includes('速度')?(k<6?' rad/s':''):k===6||(card.label.includes('末端')&&k<3)?' m':' rad';
+      card.readout.textContent=vals.map((v,k)=>names[k]+' '+(v===null?'—':v.toFixed(4)+unit(k))).join('   ');chart(card,i)
+    }
+    el('frame').textContent='帧 '+i+' / '+(info.frames-1);el('status').textContent='';
+    if(playing){if(i>=info.frames-1)stop();else timer=setTimeout(()=>step(1),1000/(info.fps||30))}
+  }catch(e){if(id===request)fail(e)}
+}
+function step(d){el('slider').value=Number(el('slider').value)+d;show()}
+options(el('axis'),[0,1,2,3,4,5,6],v=>['J1 / X','J2 / Y','J3 / Z','J4 / Roll','J5 / Pitch','J6 / Yaw','夹爪'][v]);
+el('prev').onclick=()=>{stop();step(-1)};el('next').onclick=()=>{stop();step(1)};
+el('slider').oninput=()=>{stop();show()};el('axis').onchange=show;
+el('play').onclick=()=>{if(playing){stop();return}playing=true;el('play').textContent='暂停';if(+el('slider').value>=info.frames-1)el('slider').value=0;show()};
+el('refresh').onclick=refresh;el('task').onchange=selectTask;el('ep').onchange=openEpisode;refresh()
+</script></html>

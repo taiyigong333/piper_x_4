@@ -51,6 +51,7 @@ class RosOperator:
         self.mode = mode
         self.is_dagger = mode == "dagger"
         if mode == "collection":
+            self.collection_ready = threading.Condition()
             self.collection_sides = ARM_SIDES[getattr(args, "side", "both")]
             self.collection_streams = {
                 name: (queue, msg_type)
@@ -105,19 +106,31 @@ class RosOperator:
 
     def _init_queues(self):
         for attr_name in self._queue_attribute_names():
-            setattr(self, attr_name, deque(maxlen=self.queue_size_limit))
+            limit = self.queue_size_limit
+            if self.mode == "collection" and "image" in attr_name:
+                # 组帧只需要近期图像，缺一路输入时也要限制其余相机占用的内存。
+                limit = 8
+            setattr(self, attr_name, deque(maxlen=limit))
 
     def init(self):
         self.reset()
 
     def reset(self):
-        self._init_queues()
+        if self.mode == "collection":
+            with self.collection_ready:
+                self._init_queues()
+        else:
+            self._init_queues()
 
     def _make_queue_callback(self, attr_name, stamp_now=False):
         def _callback(msg):
-            queue = getattr(self, attr_name)
             data = (self.node.get_clock().now().nanoseconds, msg) if stamp_now else msg
-            queue.append(data)
+            if self.mode == "collection":
+                with self.collection_ready:
+                    getattr(self, attr_name).append(data)
+                    self.collection_ready.notify()
+            else:
+                getattr(self, attr_name).append(data)
 
         return _callback
 
@@ -180,8 +193,8 @@ class RosOperator:
     def _pop_synced_image(self, queue, frame_time):
         return self.bridge.imgmsg_to_cv2(self._pop_synced_message(queue, frame_time), "passthrough")
 
-    def _pop_collection_depth(self, queue, frame_time):
-        image = self._pop_synced_image(queue, frame_time)
+    def _collection_depth(self, msg):
+        image = self.bridge.imgmsg_to_cv2(msg, "passthrough")
         if image.dtype != np.uint16:
             raise ValueError(f"Expected uint16 depth image, got {image.dtype}")
         if image.shape == (480, 640):
@@ -257,30 +270,48 @@ class RosOperator:
             )
         return stream_map
 
-    def get_collection_frame(self):
-        stream_map = {
-            name: getattr(self, queue) for name, (queue, _) in self.collection_streams.items()
-        }
-        if any(len(queue) == 0 for queue in stream_map.values()):
-            return False, self._format_sync_failure(stream_map)
+    def get_collection_frame(self, timeout=0.0):
+        deadline = time.monotonic() + timeout
+        with self.collection_ready:
+            streams = {name: getattr(self, queue) for name, (queue, _) in self.collection_streams.items()}
+            frame_time = None
+            # 一路停顿后，旧图或旧状态不可与刚恢复的输入拼成同一帧。
+            max_span = max(0.1, 2 / self.args.frame_rate)
+            while True:
+                if all(streams.values()):
+                    # 等待机械臂追上已选定的相机时刻，避免被新到的图像反复推迟。
+                    if frame_time is None:
+                        frame_time = self._resolve_frame_time(
+                            queue for name, queue in streams.items() if name.startswith("img_")
+                        )
+                    if self._validate_stream_sync(streams, frame_time):
+                        for queue in streams.values():
+                            while self._get_msg_stamp(queue[0]) < frame_time:
+                                queue.popleft()
+                        latest = max(self._get_msg_stamp(q[0]) for q in streams.values())
+                        if any(latest - self._get_msg_stamp(q[0]) > max_span for q in streams.values()):
+                            for queue in streams.values():
+                                while queue and latest - self._get_msg_stamp(queue[0]) > max_span:
+                                    queue.popleft()
+                            frame_time = None
+                            continue
+                        messages = {name: queue.popleft() for name, queue in streams.items()}
+                        break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False, self._format_sync_failure(streams, frame_time)
+                self.collection_ready.wait(remaining)
 
-        frame_time = self._resolve_frame_time(
-            queue for name, queue in stream_map.items() if name.startswith("img_")
-        )
-        if not self._validate_stream_sync(stream_map, frame_time):
-            return False, self._format_sync_failure(stream_map, frame_time)
-
+        # 图像转换放在锁外，订阅线程可继续接收下一帧。
         frame = {}
-        for name, queue in stream_map.items():
+        for name, msg in messages.items():
             _, msg_type = self.collection_streams[name]
             if name.endswith("_depth"):
-                frame[name] = self._pop_collection_depth(queue, frame_time)
+                frame[name] = self._collection_depth(msg)
             elif msg_type is Image:
-                frame[name] = self._pop_synced_image(queue, frame_time)
+                frame[name] = self.bridge.imgmsg_to_cv2(msg, "passthrough")
             else:
-                msg = self._pop_synced_message(queue, frame_time)
                 frame[name] = msg[1] if msg_type is PosCmd else msg
-
         return True, tuple(frame.get(name) for name, _, _, _ in COLLECTION_STREAMS)
 
     def get_inference_frame(self):
@@ -517,6 +548,7 @@ class RosOperator:
 
         rate = WallRate(self.args.frame_rate)
         last_warning = None
+        last_frame_time = last_sync_report = time.monotonic()
 
         print("\n\033[36m=== Recording started ===\033[0m")
         print("\033[33mPress SPACE to stop recording, then 's' to save or 'q' to discard\033[0m\n")
@@ -536,13 +568,16 @@ class RosOperator:
                 print("len(actions)  : ", len(actions))
                 return timesteps, actions, choice
 
-            success, result = self.get_collection_frame()
+            success, result = self.get_collection_frame(timeout=min(rate.period, 0.1))
             if not success:
-                warning = f"syn fail: {result}"
-                if warning != last_warning:
-                    print(warning)
-                    last_warning = warning
-                rate.sleep()
+                now = time.monotonic()
+                if now - max(last_frame_time, last_sync_report) >= 1:
+                    print(f"连续 {now - last_frame_time:.1f}s 未组帧：{result}")
+                    for name, (queue, _) in self.collection_streams.items():
+                        if not getattr(self, queue):
+                            topic = getattr(self.args, f"{name}_topic")
+                            print(f"  {name} -> {topic}，发布者数={self.node.count_publishers(topic)}")
+                    last_sync_report = now
                 continue
 
             (
@@ -560,6 +595,7 @@ class RosOperator:
                 leader_arm_right,
             ) = result
 
+            last_frame_time = time.monotonic()
             rgb = (image for image in (img_front, img_left, img_right) if image is not None)
             observation = {"images": dict(zip(self.args.camera_names, rgb))}
             if self.args.use_depth_image:
@@ -607,6 +643,7 @@ class RosOperator:
                         observation=observation,
                     )
                 )
+                rate.sleep()
                 continue
 
             timesteps.append(

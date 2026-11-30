@@ -133,6 +133,7 @@ def save_data(args, timesteps, actions, dataset_path):
     t0 = time.time()
     with h5py.File(dataset_path + ".hdf5", "w", rdcc_nbytes=1024**2 * 2) as root:
         root.attrs["arm_side"] = args.side
+        root.attrs["frame_rate"] = args.frame_rate
         obs = root.create_group("observations")
         image = obs.create_group("images")
         for cam_name in args.camera_names:
@@ -248,6 +249,9 @@ def main():
     ros_operator = None
     try:
         ros_operator = RosOperator(args, mode="collection")
+        for name in ros_operator.collection_streams:
+            if name.startswith("img_"):
+                print(f"相机订阅 {name} -> {getattr(args, name + '_topic')}", flush=True)
         configure_zero_mode(args, ros_operator.node)
         keyboard_handler.setup()
         print("\n\033[32m========================================\033[0m")
