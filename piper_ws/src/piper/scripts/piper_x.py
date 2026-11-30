@@ -68,10 +68,10 @@ class PiperX:
         grip = self.gripper.get_gripper_ctrl_states()
         if not self.fresh(grip) or grip.msg.status_code not in (0, 1, 2, 3):
             return None
-        width = grip.msg.value
+        width, force = grip.msg.value, grip.msg.force
         stamp = grip.timestamp
         angles = self._snapshot(self.leader_groups, self.robot.get_leader_joint_angles, (grip,))
-        return angles + [width] if angles is not None and grip.timestamp == stamp else None
+        return (angles + [width], force) if angles is not None and grip.timestamp == stamp else None
 
     def flange_pose(self):
         return self._snapshot(self.pose_groups, self.robot.get_flange_pose)

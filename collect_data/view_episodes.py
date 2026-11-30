@@ -15,7 +15,11 @@ from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side
 
 
 FIELDS = {
-    "主臂 · 关节目标": "action",
+    "主臂 · 下一时刻动作": "action",
+    "主臂 · 同帧关节目标": "observations/leader/qpos",
+    "主臂 · 目标速度（差分）": "observations/leader/qvel",
+    "主臂 · 末端目标（正解）": "observations/leader/eef_pose",
+    "主臂 · 夹爪指令力": "observations/leader/effort",
     "从臂 · 关节反馈": "observations/qpos",
     "从臂 · 末端位姿": "observations/eef_pose",
     "从臂 · 速度": "observations/qvel",

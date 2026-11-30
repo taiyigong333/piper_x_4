@@ -546,6 +546,7 @@ class RosOperator:
         actions = []
         count = 0
 
+        previous_leaders = {}
         rate = WallRate(self.args.frame_rate)
         last_warning = None
         last_frame_time = last_sync_report = time.monotonic()
@@ -630,6 +631,28 @@ class RosOperator:
                 self._build_single_arm_pose(poses[side], followers[side]) for side in self.collection_sides
             ])
             action = np.concatenate([leaders[side].position for side in self.collection_sides])
+            observation["leader/qpos"] = action
+            velocities, efforts = [], []
+            for side in self.collection_sides:
+                msg = leaders[side]
+                stamp = self._get_msg_stamp(msg)
+                position = np.asarray(msg.position)
+                velocity = np.full(7, np.nan)
+                if side in previous_leaders:
+                    old_stamp, old_position = previous_leaders[side]
+                    dt = stamp - old_stamp
+                    # 首帧、时间跳变和断流后不跨缺口求导。
+                    if 0 < dt <= max(0.1, 2 / self.args.frame_rate):
+                        velocity = (position - old_position) / dt
+                previous_leaders[side] = stamp, position
+                velocities.append(velocity)
+                effort = np.full(7, np.nan)
+                # 旧节点七列全零是占位；新版节点显式标记六轴力矩未知。
+                if len(msg.effort) == 7 and np.isnan(msg.effort[:6]).all():
+                    effort[-1] = msg.effort[6]
+                efforts.append(effort)
+            observation["leader/qvel"] = np.concatenate(velocities)
+            observation["leader/effort"] = np.concatenate(efforts)
 
             # 只在通过校验后计数，首个有效观测与下一有效帧的目标配对。
             count += 1

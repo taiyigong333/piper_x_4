@@ -11,6 +11,8 @@ from threading import Event
 import h5py
 import rclpy
 from std_srvs.srv import Trigger
+from pyAgxArm import ArmModel
+from pyAgxArm.utiles.mdh_kinematics import fk_from_mdh, get_mdh
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -78,7 +80,7 @@ def call_trigger_service(node, service_name, timeout):
 
 
 def configure_zero_mode(args, node):
-    if args.side != "both" and args.fix_zero == "none":
+    if args.fix_zero == "none" and (args.side != "both" or not args.restore_before_recording):
         # 单侧已在原厂联动模式时，采集器只订阅数据。
         return
     for side in ARM_SIDES[args.side]:
@@ -108,6 +110,10 @@ def save_data(args, timesteps, actions, dataset_path):
         "/collect": [],
     }
 
+    leader_fields = ("qpos", "qvel", "effort", "eef_pose")
+    for field in leader_fields:
+        data_dict[f"/observations/leader/{field}"] = []
+    mdh = get_mdh(ArmModel.PIPER_X)
     for cam_name in args.camera_names:
         data_dict[f"/observations/images/{cam_name}"] = []
         if args.use_depth_image:
@@ -122,6 +128,13 @@ def save_data(args, timesteps, actions, dataset_path):
         data_dict["/observations/effort"].append(ts.observation["effort"])
         data_dict["/observations/eef_pose"].append(ts.observation["eef_pose"])
 
+        for field in ("qpos", "qvel", "effort"):
+            data_dict[f"/observations/leader/{field}"].append(ts.observation[f"leader/{field}"])
+        # 主臂法兰位姿在写盘时由同一观测的广播角计算，避免占用采样周期。
+        pose = []
+        for joints in ts.observation["leader/qpos"].reshape(-1, ARM_WIDTH):
+            pose.extend([*fk_from_mdh(mdh, joints[:6].tolist()), joints[-1]])
+        data_dict["/observations/leader/eef_pose"].append(pose)
         data_dict["/action"].append(action)
         data_dict["/collect"].append("teleop")
 
@@ -135,6 +148,13 @@ def save_data(args, timesteps, actions, dataset_path):
         root.attrs["arm_side"] = args.side
         root.attrs["frame_rate"] = args.frame_rate
         obs = root.create_group("observations")
+        leader_group = obs.create_group("leader")
+        sources = {"qpos": "CAN broadcast target", "qvel": "target finite difference",
+                   "eef_pose": "target forward kinematics (Piper X flange)",
+                   "effort": "gripper force command only; NaN = unavailable"}
+        for field in leader_fields:
+            dataset = leader_group.create_dataset(field, (data_size, arm_width), dtype="f4")
+            dataset.attrs["source"] = sources[field]
         image = obs.create_group("images")
         for cam_name in args.camera_names:
             _ = image.create_dataset(
@@ -190,6 +210,8 @@ def get_arguments(argv=None):
     parser.add_argument("--follower_arm_left_pose_topic", type=str, help="Left follower pose topic.")
     parser.add_argument("--follower_arm_right_pose_topic", type=str, help="Right follower pose topic.")
 
+    parser.add_argument("--restore_before_recording", action=argparse.BooleanOptionalAction,
+                        help="双侧 fix_zero=none 时是否请求恢复拖动服务")
     parser.add_argument("--fix_zero", type=str, choices=["none", "left", "right"], help="Arm pair to zero at startup.")
     parser.add_argument("--zero_arm_left_service", type=str, help="Zero the left arm pair.")
     parser.add_argument("--zero_arm_right_service", type=str, help="Zero the right arm pair.")

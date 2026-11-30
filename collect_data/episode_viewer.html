@@ -9,7 +9,7 @@
 <p role="status" id="status"></p><div id="detail" hidden>
 <section><div class="controls"><button id="prev">上一帧</button><button id="play">播放</button><button id="next">下一帧</button><input id="slider" aria-label="帧号" type="range" min="0" value="0"><output id="frame"></output></div></section>
 <section><h2>相机画面</h2><div id="cameras" class="grid"></div></section>
-<section><div class="row"><h2>机械臂轨迹</h2><label>曲线分量 <select id="axis"></select></label></div><p>每行对应一个 HDF5 样本：从臂显示当前观测，主臂显示下一有效时刻的目标。</p><div id="cards" class="grid"></div></section></div></main>
+<section><div class="row"><h2>机械臂轨迹</h2><label>曲线分量 <select id="axis"></select></label></div><p>每行对应一个 HDF5 样本：主从臂观测按同一行展示；“下一时刻动作”沿用训练配对。破折号表示无有效值。</p><div id="cards" class="grid"></div></section></div></main>
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
@@ -66,7 +66,7 @@ async function show(){
     for(const card of cards){
       const vals=values[card.label].slice(card.offset,card.offset+info.width);
       const names=card.label.includes('末端')?['X','Y','Z','Roll','Pitch','Yaw','夹爪']:['J1','J2','J3','J4','J5','J6','夹爪'];
-      const unit=k=>card.label.includes('力反馈')?(k===6?' N':''):card.label.includes('速度')?(k<6?' rad/s':''):k===6||(card.label.includes('末端')&&k<3)?' m':' rad';
+      const unit=k=>card.label.includes('力')?(k===6?' N':''):card.label.includes('速度')?(k<6?' rad/s':card.label.startsWith('主')?' m/s':''):k===6||(card.label.includes('末端')&&k<3)?' m':' rad';
       card.readout.textContent=vals.map((v,k)=>names[k]+' '+(v===null?'—':v.toFixed(4)+unit(k))).join('   ');chart(card,i)
     }
     el('frame').textContent='帧 '+i+' / '+(info.frames-1);el('status').textContent='';

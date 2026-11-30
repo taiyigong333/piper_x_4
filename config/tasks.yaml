@@ -18,3 +18,27 @@ towel:
       - when: below
         threshold: 0.02
         set: 0.0
+
+demo_left:
+  collection:
+    dataset_dir: datasets
+    side: left
+    restore_before_recording: false
+  replay:
+    dataset_dir: datasets
+
+demo_right:
+  collection:
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+  replay:
+    dataset_dir: datasets
+
+demo:
+  collection:
+    dataset_dir: datasets
+    side: both
+    restore_before_recording: false
+  replay:
+    dataset_dir: datasets

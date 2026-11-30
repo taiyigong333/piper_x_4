@@ -23,6 +23,8 @@ follower_arm_right_topic: /follower/joint_right
 follower_arm_left_pose_topic: /follower/end_pose_euler_left
 follower_arm_right_pose_topic: /follower/end_pose_euler_right
 
+# 保留自定义旧任务的双侧恢复行为；三个示例任务均显式只读。
+restore_before_recording: true
 fix_zero: none
 zero_arm_left_service: /can_left/go_zero_leader_follower
 zero_arm_right_service: /can_right/go_zero_leader_follower

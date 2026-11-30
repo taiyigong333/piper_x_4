@@ -18,5 +18,6 @@ cameras:
     serial: "262622271729"
     color_module: depth_module
   right:
-    serial: ""
+    serial: "412623070382"
+    serial_type: asic
     color_module: depth_module

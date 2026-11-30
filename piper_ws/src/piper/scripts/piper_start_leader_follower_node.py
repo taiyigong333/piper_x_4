@@ -129,7 +129,9 @@ class PiperNode(Node):
         if self.mode == 0:
             leader = self.arm.leader_joints()
             if leader is not None:
-                self.leader_pub.publish(self._joint_state(leader, [0.0] * 7, [0.0] * 7))
+                positions, grip_force = leader
+                # 共线目标帧只给夹爪指令力；NaN 明确标记无关节力矩来源。
+                self.leader_pub.publish(self._joint_state(positions, [], [math.nan] * 6 + [grip_force]))
             else:
                 self.get_logger().warning("等待主臂六轴和宽度模式夹爪广播目标", throttle_duration_sec=5.0)
         elif self.enable_deadline is not None:
