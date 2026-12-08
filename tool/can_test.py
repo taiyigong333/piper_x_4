@@ -7,6 +7,8 @@ import time
 JOINT_STEP_DEG = 0.5
 FLANGE_STEP_MM = 2
 TEST_SPEED_PERCENT = 5
+STILL_SPEED_RAD_S = math.radians(0.2)
+STILL_DURATION_S = 0.25
 JOINT_FRAMES = ("joint_12", "joint_34", "joint_56")
 FLANGE_FRAMES = ("end_pose_xy", "end_pose_zrx", "end_pose_ryrz")
 
@@ -30,20 +32,33 @@ def read_vector(arm, joint: bool, after: float = 0.0):
 
 def wait_ready(arm, joint: bool) -> list[float]:
     deadline = time.monotonic() + 1.0
+    still_since = None
     while time.monotonic() < deadline:
         status = arm.get_arm_status()
         drivers = [arm.get_driver_states(joint_index) for joint_index in range(1, 7)]
+        motors = [arm.get_motor_states(joint_index) for joint_index in range(1, 7)]
         vector = read_vector(arm, joint)
-        if is_fresh(status) and vector is not None and all(map(is_fresh, drivers)):
+        if is_fresh(status):
             if status.msg.ctrl_mode != 1:
                 raise RuntimeError("臂端当前未处于 CAN 控制模式，请先应用 CAN 模式并查询状态。")
-            if status.msg.arm_status != 0 or status.msg.motion_status != 0:
-                raise RuntimeError("臂端有异常或尚未到位，暂不能点动。")
-            if any(not driver.msg.foc_status.driver_enable_status for driver in drivers):
-                raise RuntimeError("六轴尚未全部使能，请在工位完成使能后再测试。")
-            return vector
+            if status.msg.arm_status != 0:
+                raise RuntimeError(f"臂端状态异常（{status.msg.arm_status:#04x}），暂不能点动。")
+        all_drivers_fresh = all(map(is_fresh, drivers))
+        if all_drivers_fresh and any(not driver.msg.foc_status.driver_enable_status for driver in drivers):
+            raise RuntimeError("六轴尚未全部使能，请在工位完成使能后再测试。")
+        # 固件的到位位可能保留上一个目标的结果，连续的六轴实际速度用于判断当前是否静止。
+        if (is_fresh(status) and all_drivers_fresh and vector is not None
+                and all(is_fresh(motor) and abs(motor.msg.velocity) <= STILL_SPEED_RAD_S
+                        for motor in motors)):
+            now = time.monotonic()
+            if still_since is None:
+                still_since = now
+            elif now - still_since >= STILL_DURATION_S:
+                return vector
+        else:
+            still_since = None
         time.sleep(0.02)
-    raise RuntimeError("未收到完整且新鲜的臂端状态、使能和位置反馈，未发送点动目标。")
+    raise RuntimeError("未确认六轴连续静止，或状态、使能、位置、速度反馈不完整。未发送点动目标。")
 
 
 def jog(arm, joint: bool, axis: int, direction: int) -> str:

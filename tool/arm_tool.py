@@ -88,7 +88,7 @@ def read_status(arm) -> str:
             ctrl_name = CONTROL_MODES.get(status.ctrl_mode, "未知")
             return (f"控制模式 {ctrl_name}（{status.ctrl_mode:#04x}）\n"
                     f"运动模式码 {status.mode_feedback:#04x}，示教状态码 {status.teach_status:#04x}，"
-                    f"机械臂状态码 {status.arm_status:#04x}")
+                    f"机械臂状态码 {status.arm_status:#04x}，到位状态码 {status.motion_status:#04x}")
         time.sleep(0.02)
     raise RuntimeError("1 秒内未收到臂端状态反馈")
 
