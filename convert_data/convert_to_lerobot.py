@@ -97,6 +97,8 @@ def suppress_stderr_on_success():
 
 def _load_hdf5_arrays(episode_path: str | Path) -> dict:
     with h5py.File(episode_path) as f:
+        if f.attrs.get("quarantined", False):
+            raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
         actions = np.array(f["action"])
         data = {
             "state_images_cam_high": np.array(f["observations/images/cam_high"]),

@@ -27,6 +27,8 @@ def load_hdf5(dataset_dir, dataset_name):
         raise FileNotFoundError(f"Dataset does not exist at {dataset_path}")
 
     with h5py.File(dataset_path, "r") as root:
+        if root.attrs.get("quarantined", False):
+            raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
         qpos = root["/observations/qpos"][()]
         action = root["/action"][()]
         eef_pose = root["/observations/eef_pose"][()]

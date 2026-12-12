@@ -16,6 +16,7 @@ class PiperX:
             raise ValueError(f"无效的 Piper 固件档位 {firmware!r}")
         if not 0.0 < max_skew <= max_age:
             raise ValueError("要求 0 < max_frame_skew_sec <= max_frame_age_sec")
+        self.snapshot_ns = {}
         self.max_age = max_age
         self.max_skew = max_skew
         self.robot = AgxArmFactory.create_arm(create_agx_arm_config(
@@ -47,7 +48,11 @@ class PiperX:
         result = getter()
         values = list(result.msg) if result is not None else None
         after = (*self._group_stamps(groups), *(message.timestamp for message in extra))
-        return values if after == stamps else None
+        if after != stamps or values is None:
+            return None
+        # 取三组六轴子帧中最早的 SDK 时间，避免只更新一组就把旧轴标为新数据。
+        self.snapshot_ns[groups] = round(min(before) * 1_000_000_000)
+        return values
 
     def follower_joints(self):
         grip = self.gripper.get_gripper_status()

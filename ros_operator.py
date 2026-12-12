@@ -13,6 +13,7 @@ from piper_msgs.msg import PosCmd
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Bool, Header, Int32, String
 
+from collection_timing import IdleStop, arm_error, missing_arm, nearest, stamp_ns
 from hdf5_layout import ARM_SIDES
 from ros_runtime import BackgroundExecutor, WallRate
 
@@ -105,6 +106,10 @@ class RosOperator:
         return queue_names
 
     def _init_queues(self):
+        self.stamp_errors = {}
+        self.last_received_ns = {}
+        self.pending_front = None
+        self.last_collection_ns = None
         for attr_name in self._queue_attribute_names():
             limit = self.queue_size_limit
             if self.mode == "collection" and "image" in attr_name:
@@ -127,6 +132,14 @@ class RosOperator:
             data = (self.node.get_clock().now().nanoseconds, msg) if stamp_now else msg
             if self.mode == "collection":
                 with self.collection_ready:
+                    ns = stamp_ns(data)
+                    if ns <= self.last_received_ns.get(attr_name, 0):
+                        if attr_name not in self.stamp_errors:
+                            print(f"时间戳无效、重复或倒退，丢弃 {attr_name} {ns}")
+                        self.stamp_errors[attr_name] = "invalid_timestamp"
+                        return
+                    self.stamp_errors.pop(attr_name, None)
+                    self.last_received_ns[attr_name] = ns
                     getattr(self, attr_name).append(data)
                     self.collection_ready.notify()
             else:
@@ -274,39 +287,58 @@ class RosOperator:
         deadline = time.monotonic() + timeout
         with self.collection_ready:
             streams = {name: getattr(self, queue) for name, (queue, _) in self.collection_streams.items()}
-            frame_time = None
-            # 一路停顿后，旧图或旧状态不可与刚恢复的输入拼成同一帧。
-            max_span = max(0.1, 2 / self.args.frame_rate)
+            tolerance = round(getattr(self.args, "sync_tolerance_ms", 20) * 1e6)
+            cameras = [name for name in streams if name.startswith("img_")]
+            front = streams["img_front"]
             while True:
-                if all(streams.values()):
-                    # 等待机械臂追上已选定的相机时刻，避免被新到的图像反复推迟。
-                    if frame_time is None:
-                        frame_time = self._resolve_frame_time(
-                            queue for name, queue in streams.items() if name.startswith("img_")
-                        )
-                    if self._validate_stream_sync(streams, frame_time):
-                        for queue in streams.values():
-                            while self._get_msg_stamp(queue[0]) < frame_time:
-                                queue.popleft()
-                        latest = max(self._get_msg_stamp(q[0]) for q in streams.values())
-                        if any(latest - self._get_msg_stamp(q[0]) > max_span for q in streams.values()):
-                            for queue in streams.values():
-                                while queue and latest - self._get_msg_stamp(queue[0]) > max_span:
-                                    queue.popleft()
-                            frame_time = None
-                            continue
-                        messages = {name: queue.popleft() for name, queue in streams.items()}
+                now = time.monotonic()
+                wait = deadline - now
+                if front:
+                    target = stamp_ns(front[0])
+                    if self.pending_front != target:
+                        self.pending_front = target
+                        self.arm_deadline = now + tolerance / 1e9
+                    # 相机缺帧时不拼接旧图。若下一张已经太晚，直接推进基准。
+                    candidates = {name: nearest(q, target) for name, q in streams.items()}
+                    offsets = {k: stamp_ns(v) - target for k, v in candidates.items() if v is not None}
+                    if any(abs(offsets.get(k, 0)) > tolerance and stamp_ns(streams[k][-1]) > target
+                           for k in cameras):
+                        front.popleft()
+                        continue
+                    images_ready = all(k in offsets and abs(offsets[k]) <= tolerance for k in cameras)
+                    caught_up = all(q and stamp_ns(q[-1]) >= target for q in streams.values())
+                    if images_ready and (caught_up or now >= self.arm_deadline):
+                        messages, errors, stamps = {}, {}, {}
+                        for name, queue in streams.items():
+                            msg = candidates[name]
+                            if name not in cameras:
+                                error = arm_error(name, msg)
+                                if msg is not None and abs(offsets[name]) > tolerance:
+                                    error = "out_of_sync"
+                                if error:
+                                    attr = self.collection_streams[name][0]
+                                    errors[name] = self.stamp_errors.get(attr, error)
+                                    stamps[name] = -1
+                                    messages[name] = None
+                                    continue
+                            messages[name] = queue.popleft()
+                            stamps[name] = stamp_ns(msg)
+                        self.last_collection_ns = stamps
+                        self.collection_errors = errors
                         break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False, self._format_sync_failure(streams, frame_time)
-                self.collection_ready.wait(remaining)
+                    if images_ready:
+                        wait = min(wait, self.arm_deadline - now)
+                if wait <= 0:
+                    return False, self._format_sync_failure(streams, stamp_ns(front[0]) * 1e-9 if front else None)
+                self.collection_ready.wait(wait)
 
         # 图像转换放在锁外，订阅线程可继续接收下一帧。
         frame = {}
         for name, msg in messages.items():
             _, msg_type = self.collection_streams[name]
-            if name.endswith("_depth"):
+            if msg is None:
+                frame[name] = missing_arm(name)
+            elif name.endswith("_depth"):
                 frame[name] = self._collection_depth(msg)
             elif msg_type is Image:
                 frame[name] = self.bridge.imgmsg_to_cv2(msg, "passthrough")
@@ -538,7 +570,7 @@ class RosOperator:
 
     def process(self, keyboard_handler):
         """
-        Collect data continuously until space is pressed.
+        默认按空格结束，显式开启静止停录后也可由计时触发。
         Returns: (timesteps, actions, user_choice)
             - user_choice: 's' to save, 'q' to discard
         """
@@ -547,6 +579,8 @@ class RosOperator:
         count = 0
 
         previous_leaders = {}
+        idle = IdleStop(self.args)
+        auto_stop = False
         rate = WallRate(self.args.frame_rate)
         last_warning = None
         last_frame_time = last_sync_report = time.monotonic()
@@ -556,7 +590,8 @@ class RosOperator:
 
         while rclpy.ok():
             key = keyboard_handler.get_key()
-            if key == " ":
+            if key == " " or auto_stop:
+                print("停止原因：静止计时达到阈值" if auto_stop else "停止原因：收到空格")
                 print(
                     "\n\033[33m\nRecording paused. Press 's' to SAVE or 'q' to DISCARD: \033[0m",
                     end="",
@@ -606,23 +641,15 @@ class RosOperator:
             followers = {"left": follower_arm_left, "right": follower_arm_right}
             poses = {"left": follower_arm_left_pose, "right": follower_arm_right_pose}
             leaders = {"left": leader_arm_left, "right": leader_arm_right}
-            zero_value_checks = []
-            for side in self.collection_sides:
-                if side != self.args.fix_zero:
-                    zero_value_checks.extend((
-                        (f"follower_arm_{side}.position", followers[side].position),
-                        (f"leader_arm_{side}.position", leaders[side].position),
-                    ))
-            zero_value_error = self._format_zero_value_failure(zero_value_checks)
-            if zero_value_error:
-                warning = f"arm data invalid: {zero_value_error}"
-                if warning != last_warning:
-                    print(warning)
-                    last_warning = warning
-                rate.sleep()
-                continue
+            observation["timestamps"] = self.last_collection_ns
+            observation["errors"] = self.collection_errors
+            if self.collection_errors != last_warning:
+                if self.collection_errors:
+                    print(f"错误：第 {count} 帧 {self.collection_errors}，继续录制，保存时整段隔离", flush=True)
+                elif last_warning:
+                    print(f"第 {count} 帧恢复同步")
+                last_warning = self.collection_errors
 
-            last_warning = None
             for key, field in (("qpos", "position"), ("qvel", "velocity"), ("effort", "effort")):
                 observation[key] = np.concatenate(
                     [getattr(followers[side], field) for side in self.collection_sides]
@@ -635,16 +662,19 @@ class RosOperator:
             velocities, efforts = [], []
             for side in self.collection_sides:
                 msg = leaders[side]
-                stamp = self._get_msg_stamp(msg)
+                stamp = self.last_collection_ns[f"leader_arm_{side}"]
                 position = np.asarray(msg.position)
                 velocity = np.full(7, np.nan)
                 if side in previous_leaders:
                     old_stamp, old_position = previous_leaders[side]
-                    dt = stamp - old_stamp
+                    dt = (stamp - old_stamp) * 1e-9
                     # 首帧、时间跳变和断流后不跨缺口求导。
                     if 0 < dt <= max(0.1, 2 / self.args.frame_rate):
                         velocity = (position - old_position) / dt
-                previous_leaders[side] = stamp, position
+                if stamp < 0:
+                    previous_leaders.pop(side, None)
+                else:
+                    previous_leaders[side] = stamp, position
                 velocities.append(velocity)
                 effort = np.full(7, np.nan)
                 # 旧节点七列全零是占位；新版节点显式标记六轴力矩未知。
@@ -654,7 +684,10 @@ class RosOperator:
             observation["leader/qvel"] = np.concatenate(velocities)
             observation["leader/effort"] = np.concatenate(efforts)
 
-            # 只在通过校验后计数，首个有效观测与下一有效帧的目标配对。
+            positions = np.concatenate([action, observation["qpos"]])
+            if self.collection_errors:
+                positions.fill(np.nan)
+            auto_stop = idle.update(self.last_collection_ns["img_front"], positions)
             count += 1
 
             if count == 1:

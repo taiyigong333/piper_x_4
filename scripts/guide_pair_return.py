@@ -17,6 +17,8 @@ from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side
 
 def episode_target(path, side, index):
     with h5py.File(path, "r") as file:
+        if file.attrs.get("quarantined", False):
+            raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
         qpos = file["observations/qpos"]
         sides = ARM_SIDES[read_episode_side(file, qpos, file["action"], file["observations/eef_pose"])]
         if side not in sides or not 0 <= index < len(qpos):

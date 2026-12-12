@@ -9,6 +9,7 @@ import tty
 from threading import Event
 
 import h5py
+import numpy as np
 import rclpy
 from std_srvs.srv import Trigger
 from pyAgxArm import ArmModel
@@ -99,6 +100,19 @@ def configure_zero_mode(args, node):
 
 
 def save_data(args, timesteps, actions, dataset_path):
+    observations = [ts.observation for ts in timesteps]
+    timed = "timestamps" in observations[0]
+    errors = sorted({f"{name}:{reason}" for obs in observations
+                     for name, reason in obs.get("errors", {}).items()})
+    if timed and len(observations) != len(actions) + 1:
+        raise ValueError("下一帧动作需要额外一帧观测")
+    if errors:
+        # 隔离目录独立编号，保留最后一张图，即使只有一个异常样本。
+        directory = os.path.join(os.path.dirname(dataset_path), "errors")
+        os.makedirs(directory, exist_ok=True)
+        dataset_path = os.path.join(directory, f"episode_{get_next_episode_idx(directory)}")
+        actions = [*actions, np.full_like(observations[-1]["leader/qpos"], np.nan, dtype=float)]
+        print(f"错误：整段隔离到 {dataset_path}.hdf5，原因 {errors}", flush=True)
     data_size = len(actions)
     arm_width = ARM_WIDTH * len(ARM_SIDES[args.side])
     data_dict = {
@@ -119,9 +133,7 @@ def save_data(args, timesteps, actions, dataset_path):
         if args.use_depth_image:
             data_dict[f"/observations/images_depth/{cam_name}"] = []
 
-    while actions:
-        action = actions.pop(0)
-        ts = timesteps.pop(0)
+    for action, ts in zip(actions, timesteps):
 
         data_dict["/observations/qpos"].append(ts.observation["qpos"])
         data_dict["/observations/qvel"].append(ts.observation["qvel"])
@@ -133,6 +145,9 @@ def save_data(args, timesteps, actions, dataset_path):
         # 主臂法兰位姿在写盘时由同一观测的广播角计算，避免占用采样周期。
         pose = []
         for joints in ts.observation["leader/qpos"].reshape(-1, ARM_WIDTH):
+            if not np.isfinite(joints).all():
+                pose.extend([np.nan] * ARM_WIDTH)
+                continue
             pose.extend([*fk_from_mdh(mdh, joints[:6].tolist()), joints[-1]])
         data_dict["/observations/leader/eef_pose"].append(pose)
         data_dict["/action"].append(action)
@@ -147,6 +162,8 @@ def save_data(args, timesteps, actions, dataset_path):
     with h5py.File(dataset_path + ".hdf5", "w", rdcc_nbytes=1024**2 * 2) as root:
         root.attrs["arm_side"] = args.side
         root.attrs["frame_rate"] = args.frame_rate
+        if timed:
+            write_timing(root, args, observations, data_size, errors)
         obs = root.create_group("observations")
         leader_group = obs.create_group("leader")
         sources = {"qpos": "CAN broadcast target", "qvel": "target finite difference",
@@ -184,6 +201,40 @@ def save_data(args, timesteps, actions, dataset_path):
         for name, array in data_dict.items():
             root[name][...] = array
     print(f"\033[32m\nSaving: {time.time() - t0:.1f} secs. %s \033[0m\n" % dataset_path)
+    return dataset_path
+
+
+def write_timing(root, args, observations, size, errors):
+    root.attrs["quarantined"] = bool(errors)
+    root.attrs["error_types"] = ",".join(errors)
+    root.attrs["sync_tolerance_ms"] = args.sync_tolerance_ms
+    times = root.create_group("timestamps")
+    times.attrs["unit"] = "ns"
+    times.attrs["reference"] = "img_front"
+    times.attrs["action_offset_frames"] = 1
+    valid = root.create_group("valid")
+    reasons = root.create_group("errors")
+    for name in observations[0]["timestamps"]:
+        stamps = np.array([obs["timestamps"][name] for obs in observations], dtype=np.int64)
+        dataset = times.create_dataset(name, data=stamps[:size])
+        dataset.attrs["source"] = "ROS callback" if name.endswith("_pose") else "ROS header"
+        dataset.attrs["topic"] = getattr(args, name + "_topic")
+        valid[name] = stamps[:size] >= 0
+        reasons.create_dataset(name, data=[obs["errors"].get(name, "") for obs in observations[:size]],
+                               dtype=h5py.string_dtype())
+        if name.startswith("leader_arm_"):
+            # 正常文件最后一个动作也有独立的下一帧时间，异常文件末行无下一帧。
+            key = name.replace("leader_arm_", "action_")
+            next_ns = np.append(stamps[1:], np.int64(-1))[:size]
+            times[key] = next_ns
+            valid[key] = next_ns >= 0
+    front = times["img_front"][:]
+    times["relative"] = front - front[0]
+    # 正常文件的最后一行也要能识别跨缺口的下一帧目标。
+    all_front = np.array([o["timestamps"]["img_front"] for o in observations], dtype=np.int64)
+    intervals = np.append(np.diff(all_front), np.int64(-1))[:size]
+    times["next_frame_dt"] = intervals
+    valid["continuous"] = (intervals > 0) & (intervals <= 1.5e9 / args.frame_rate)
 
 
 def get_arguments(argv=None):
@@ -192,6 +243,10 @@ def get_arguments(argv=None):
     parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
     parser.add_argument("--episode_idx", type=int, help="Starting episode index. Use 0 for automatic numbering.")
     parser.add_argument("--frame_rate", type=int, help="Collection rate in Hz.")
+    parser.add_argument("--stop_on_idle", action=argparse.BooleanOptionalAction, help="静止后进入保存提示")
+    parser.add_argument("--idle_seconds", type=float, help="静止持续秒数")
+    parser.add_argument("--idle_threshold", type=float, help="静止容差，关节 rad、夹爪 m")
+    parser.add_argument("--sync_tolerance_ms", type=float, help="各路相对固定相机最大偏差毫秒")
     parser.add_argument("--side", choices=tuple(ARM_SIDES), type=str, help="Arm pair(s) to record.")
     parser.add_argument("--camera_names", nargs="+", type=str, help="Image keys in front, left, right order.")
     parser.add_argument("--use_depth_image", action=argparse.BooleanOptionalAction, help="Record depth images.")
@@ -220,6 +275,8 @@ def get_arguments(argv=None):
     parser.add_argument("--zero_arm_service_timeout", type=float, help="Service timeout in seconds.")
     parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
     args = parse_workflow(parser, "collection", argv)
+    if args.idle_seconds <= 0 or args.idle_threshold < 0 or args.sync_tolerance_ms <= 0:
+        parser.error("静止时长和同步容差必须为正，静止阈值不能为负")
     if len(args.camera_names) != 3 or len(set(args.camera_names)) != 3:
         parser.error("--camera_names 需要三个不同的键，按全局、左腕、右腕顺序排列")
     if args.fix_zero != "none" and args.fix_zero not in ARM_SIDES[args.side]:
@@ -302,13 +359,14 @@ def main():
 
             if choice == "s":
                 # Save the data
-                if len(actions) == 0:
+                if not actions and not any(ts.observation.get("errors") for ts in timesteps):
                     print("\033[31m\nNo data to save (0 frames recorded).\033[0m")
                 else:
                     dataset_path = os.path.join(dataset_dir, "episode_" + str(current_episode_idx))
-                    save_data(args, timesteps, actions, dataset_path)
-                    print(f"\033[32mEpisode {current_episode_idx} saved successfully!\033[0m")
-                    current_episode_idx += 1
+                    saved = save_data(args, timesteps, actions, dataset_path)
+                    if saved == dataset_path:
+                        print(f"Episode {current_episode_idx} 保存成功")
+                        current_episode_idx += 1
             else:
                 # Discard the data
                 print(f"\033[31m\nEpisode discarded. {len(actions)} frames thrown away.\033[0m")

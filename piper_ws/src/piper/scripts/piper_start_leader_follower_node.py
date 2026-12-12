@@ -71,6 +71,7 @@ class PiperNode(Node):
         self.arm = PiperX(channel, firmware, params["max_frame_age_sec"], params["max_frame_skew_sec"])
         self.robot = self.arm.robot
         self.gripper = self.arm.gripper
+        self.published_ns = {}
         self.motion_mode = None
         self.enabled = False
         self.enable_deadline = None
@@ -114,12 +115,23 @@ class PiperNode(Node):
         msg.position, msg.velocity, msg.effort = position, velocity, effort
         return msg
 
+    def _publish_snapshot(self, publisher, groups, *values):
+        msg = self._joint_state(*values)
+        if self.mode == 0:
+            # 定时器可能多次读到同一份缓存，不能用新的发布时间伪造新样本。
+            ns = self.arm.snapshot_ns[groups]
+            if ns == self.published_ns.get(groups):
+                return
+            self.published_ns[groups] = ns
+            msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(ns, 1_000_000_000)
+        publisher.publish(msg)
+
     def _tick(self):
         if self.robot.has_comm_error():
             raise RuntimeError(f"CAN 通信错误：{self.robot.get_comm_error()}")
         follower = self.arm.follower_joints()
         if follower is not None:
-            self.follower_pub.publish(self._joint_state(*follower))
+            self._publish_snapshot(self.follower_pub, self.arm.follower_groups, *follower)
         else:
             self.get_logger().warning("等待从臂完整六轴和宽度模式夹爪反馈", throttle_duration_sec=5.0)
         self._publish_status()
@@ -131,7 +143,8 @@ class PiperNode(Node):
             if leader is not None:
                 positions, grip_force = leader
                 # 共线目标帧只给夹爪指令力；NaN 明确标记无关节力矩来源。
-                self.leader_pub.publish(self._joint_state(positions, [], [math.nan] * 6 + [grip_force]))
+                self._publish_snapshot(self.leader_pub, self.arm.leader_groups,
+                                       positions, [], [math.nan] * 6 + [grip_force])
             else:
                 self.get_logger().warning("等待主臂六轴和宽度模式夹爪广播目标", throttle_duration_sec=5.0)
         elif self.enable_deadline is not None:

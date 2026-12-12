@@ -2,6 +2,14 @@
 
 文档更新于 2026-11-29，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/使用说明.md)，能力、接口和数据格式见 [功能说明](docs/功能与数据格式.md)。
 
+## 2026-12-12 右侧动态采集
+
+- 当前两台 Piper X 共用 can1。移动主臂并观察到从臂跟随的 120 秒监听中，0x155～0x157 和 0x159 各 2778 帧，约 14 秒集中出现，0x2A5～0x2A7 各 24000 帧。静止窗口和重启 mode 0 后的 5 秒均未见目标。不能从缺报判断操作者意图、控制模式或故障。不要用从臂反馈冒充主臂目标。
+- [固定版本的解析器](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/pyAgxArm/protocols/can_protocol/drivers/piper/default/parser.py#L783-L797) 映射目标帧，[getter](https://github.com/agilexrobotics/pyAgxArm/blob/d90e234ba8e408cfa964b38aa9120b3131fc9f85/pyAgxArm/protocols/can_protocol/drivers/piper/default/driver.py#L1360-L1409) 可重复读缓存。旧定时器发布 2878 条目标，不能等同于 2878 组总线数据。新版 mode 0 使用 SDK 关节时间并去重，安装为软链接，重启生效。另一个 ROS 节点的 /feedback/leader_joint_states 曾持续重复 12 月 10 日旧时间，不要据发布频率判断新鲜度。
+- 实机双图和从臂短测（切换 SDK 时间前）得到 183 组，跨度 6.905 秒，主臂全部 missing。右腕相对固定相机中位 +4.73 ms，最大 +7.54 ms。最大组帧间隔 200 ms。右腕驱动报过 Right MIPI error，尚未证明与缺帧有关。更换时间源后从臂 5 秒收到 1000 个不同时间戳，仍需复测运动时的全链路。隔离域测试节点已退出。
+- 现场复测请保持示教状态和按键一致，按移动、静止 10 秒、再移动做至少三轮，同时记录 CAN 与相机时间。对照单独切换示教状态的记录。保留原始缺失掩码，等待段可用于视觉时间编码，动作监督仅取有效目标及连续窗口。验证固件保持语义前不要补动作。若必须获取独立的主臂实际状态，需要单独验证主臂反馈接口和接线方案。
+- 加载 scripts/ros_env.sh 后运行 `python -m unittest discover -s tests -v`。新字段、静止选项和异常目录见[数据采集](docs/数据采集.md#动态场景与时间编码)。旧文件无逐帧时间。
+
 ## 代码与环境
 
 - piper-aio 基线为 `8229e3e0fc5b6e190137190e01ab3e9de2d474c6`，沿用上游 Git 历史。两个原版消息定义继续由 ROS 2 生成。普通采集、回放和相机使用 Humble 入口。

@@ -32,3 +32,10 @@ restore_arm_left_service: /can_left/restore_leader_follower_mode
 restore_arm_right_service: /can_right/restore_leader_follower_mode
 zero_arm_service_timeout: 10.0
 zero_arm_settle_time: 5.0
+
+# 动态场景默认保留静止等待。阈值分别按关节 rad 和夹爪 m 比较。
+stop_on_idle: false
+idle_seconds: 3.0
+idle_threshold: 0.001
+# 各路消息相对固定相机的最大绝对偏差。
+sync_tolerance_ms: 20.0
