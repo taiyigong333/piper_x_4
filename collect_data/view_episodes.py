@@ -27,6 +27,58 @@ FIELDS = {
 }
 
 
+def timeline(file):
+    """保留逐行诊断，避免曲线抽样跳过短暂缺失。"""
+    action = file["action"][:]
+    invalid = ~np.isfinite(action).all(axis=1)
+    unchanged = np.flatnonzero(np.all(action[1:] == action[:-1], axis=1)) + 1
+    result = dict(quarantined=bool(file.attrs.get("quarantined", False)),
+                  error_types=str(file.attrs.get("error_types", "")),
+                  unchanged=unchanged.tolist(), invalid=np.flatnonzero(invalid).tolist(),
+                  issues={}, gaps=[], ms=None, dt=None, offsets={})
+    if "timestamps/img_front" not in file:
+        return result
+    times = file["timestamps"]
+    front = times["img_front"][:]
+    # 先在服务器用 int64 相减，避免浏览器直接读 Unix 纳秒时丢失精度。
+    result["ms"] = ((front - front[0]) / 1e6).tolist()
+    dt = times["next_frame_dt"][:]
+    result["dt"] = [None if d < 0 else d / 1e6 for d in dt]
+    result["gaps"] = np.flatnonzero((dt >= 0) & ~file["valid/continuous"][:].astype(bool)).tolist()
+    for key, ds in times.items():
+        if key in ("relative", "next_frame_dt"):
+            continue
+        stamps = ds[:]
+        good = (stamps >= 0) & file[f"valid/{key}"][:].astype(bool)
+        result["offsets"][key] = np.where(good, (stamps - front) / 1e6, None).tolist()
+        if key.startswith("action_"):
+            invalid |= ~good
+        reasons = file.get(f"errors/{key}")
+        for i in np.flatnonzero(~good):
+            reason = reasons.asstr()[i] if reasons is not None else ""
+            result["issues"].setdefault(int(i), []).append(f"{key} · {reason or '无有效值'}")
+        indices = np.flatnonzero(good)
+        for i in indices[1:][np.diff(stamps[indices]) <= 0]:
+            result["issues"].setdefault(int(i), []).append(f"{key} · 时间戳重复或倒退")
+    result["invalid"] = np.flatnonzero(invalid).tolist()
+    return result
+
+
+def adjacent_duplicates(file):
+    """只在用户点击时扫描 RGB 原始像素，每路仅保留相邻两帧。"""
+    result = {}
+    for name, ds in file.get("observations/images", {}).items():
+        previous = None
+        repeated = []
+        for i in range(len(ds)):
+            current = ds[i]
+            if previous is not None and np.array_equal(previous, current):
+                repeated.append(i)
+            previous = current
+        result[name] = repeated
+    return result
+
+
 def describe(file):
     side = read_episode_side(file, file["observations/qpos"], file["action"], file["observations/eef_pose"])
     count = len(file["action"])
@@ -40,6 +92,12 @@ def describe(file):
             cameras[f"{group}/{camera}"] = camera + (" · 深度" if group == "images_depth" else "")
     # 长轨迹仅抽样绘制趋势，当前帧读数仍按原始索引获取。
     indices = np.linspace(0, count - 1, min(count, 800), dtype=int)
+    timing = timeline(file)
+    # 缺口及恢复处即使在长序列中也要保留，避免误画连续曲线。
+    bad = np.array(sorted(set(timing["issues"]) | set(timing["invalid"]) | set(timing["gaps"])), dtype=int)
+    if bad.size:
+        edges = bad[np.r_[True, np.diff(bad) > 1] | np.r_[np.diff(bad) > 1, True]]
+        indices = np.unique(np.r_[indices, edges-1, edges, edges+1].clip(0, count-1))
     series = {}
     for label, key in FIELDS.items():
         if key in file:
@@ -48,7 +106,7 @@ def describe(file):
             series[label] = numeric(file[key][indices])
     return dict(sides=ARM_SIDES[side], width=ARM_WIDTH, frames=count,
                 fps=float(file.attrs["frame_rate"]) if "frame_rate" in file.attrs else None,
-                cameras=cameras, indices=indices.tolist(), series=series)
+                timing=timing, cameras=cameras, indices=indices.tolist(), series=series)
 
 
 def numeric(data):
@@ -87,6 +145,7 @@ def handler(root):
                 return
             self.send_response(200)
             self.send_header("Content-Type", mime)
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:
@@ -109,6 +168,8 @@ def handler(root):
                 with h5py.File(path, "r") as file:
                     if url.path == "/info":
                         data = describe(file)
+                    elif url.path == "/duplicates":
+                        data = adjacent_duplicates(file)
                     else:
                         index = int(query["i"][0])
                         if not 0 <= index < len(file["action"]):

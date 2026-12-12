@@ -4,12 +4,38 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff3f5;color:#172e43;font:16px system-ui,sans-serif}main{max-width:1460px;margin:auto;padding:24px}h1{font-size:26px}h2{font-size:18px}nav,section,article{background:white;border:1px solid #cbd8df;border-radius:10px;padding:14px;margin:12px 0}nav,.controls,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}button,select{border:1px solid #9aaeb9;background:white;border-radius:5px;padding:7px;color:inherit}button{cursor:pointer}input{flex:1;min-width:100px;accent-color:#17796a}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px}figure{margin:0}figure img{width:100%;background:#203344;aspect-ratio:4/3;object-fit:contain}figcaption,output{font:14px system-ui;color:#415b69}canvas{width:100%;height:130px}pre{white-space:pre-wrap;font:14px/1.7 monospace}article{margin:0}#status{color:#9b3821}
 </style>
-<main><h1>Piper 示教数据查看</h1>
+<style>
+body{font-size:15px}main{max-width:1320px;padding:18px}h1{font-size:22px;margin:6px 0 16px}
+h2{font-size:16px;margin:5px 0 10px}button,select{font:inherit;max-width:100%}
+label{min-width:0}button:hover{background:#edf5f3}button:disabled{opacity:.55;cursor:default}
+#play{background:#11685d;color:white;min-width:72px}#overview,#clock,#scanResult,output{font-variant-numeric:tabular-nums}
+#overview{font-weight:600}#clock,#scanResult{font-size:14px;color:#425963}
+#diagnosis{background:#edf6f3;padding:10px;border-radius:6px;overflow-wrap:anywhere}
+#diagnosis.warn{background:#fff0e5;color:#8a350e}#scanResult,#clock,#diagnosis{margin-top:10px}
+#scanResult:empty{display:none}#track{display:block;width:100%;height:24px;cursor:pointer;margin:10px 0}
+figure{min-width:0}figure img{display:block;max-height:42vh;border-radius:6px}figcaption{margin-top:6px}
+#controls{margin-top:12px}#cards canvas{cursor:pointer}pre{margin:6px 0 0}
+@media(max-width:620px){main{padding:8px}section,article,nav{padding:10px}#slider{flex-basis:100%}}
+</style>
+<main><h1>Piper 示教回看</h1>
 <nav><label>任务 <select id="task"></select></label><label>录制段 <select id="ep"></select></label><button id="refresh">刷新列表</button></nav>
 <p role="status" id="status"></p><div id="detail" hidden>
-<section><div class="controls"><button id="prev">上一帧</button><button id="play">播放</button><button id="next">下一帧</button><input id="slider" aria-label="帧号" type="range" min="0" value="0"><output id="frame"></output></div></section>
-<section><h2>相机画面</h2><div id="cameras" class="grid"></div></section>
-<section><div class="row"><h2>机械臂轨迹</h2><label>曲线分量 <select id="axis"></select></label></div><p>每行对应一个 HDF5 样本：主从臂观测按同一行展示；“下一时刻动作”沿用训练配对。破折号表示无有效值。</p><div id="cards" class="grid"></div></section></div></main>
+<section>
+<div class="row"><span id="overview"></span><button id="scan">检查相邻 RGB 重复帧</button></div>
+<div id="scanResult" role="status"></div>
+<div id="diagnosis"></div>
+<div id="clock"></div>
+</section>
+<section><div id="cameras" class="grid"></div>
+<div id="controls" class="controls"><button id="prev">上一帧</button><button id="play">播放</button><button id="next">下一帧</button>
+<label>倍速 <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+<input id="slider" aria-label="帧号" type="range" min="0" value="0"><output id="frame"></output></div>
+<canvas id="track" height="24" aria-label="时间轴，点击定位"></canvas>
+<div class="row"><button id="jump">下一处异常</button><output id="legend"></output></div>
+</section>
+<section><div class="row"><h2>机械臂轨迹</h2><label>曲线分量 <select id="axis"></select></label></div>
+<p>观测取当前帧，动作取下一帧主臂目标。破折号表示无有效值。点击曲线定位，方向键逐帧，空格播放。</p>
+<div id="cards" class="grid"></div></section></div></main>
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
@@ -30,16 +56,92 @@ function selectTask(){
   options(el('ep'),files,v=>v.split('/').pop());if(files.includes(old))el('ep').value=old;openEpisode()
 }
 function element(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
+// 时间以固定相机为准，旧文件只按标称帧率估算。
+const stamp=i=>info.timing.ms?.[i] ?? i*1000/(info.fps||30);
+const fraction=i=>stamp(i)/(stamp(info.frames-1)||1);
+const millis=n=>n==null?'—':n.toFixed(2)+' ms';
+let flags, repeated, breaks, same, invalid;
+function initializeTimeline(){
+  const t=info.timing;
+  breaks=new Set(t.gaps);same=new Set(t.unchanged);invalid=new Set(t.invalid);
+  repeated=new Map();
+  flags=new Set([...Object.keys(t.issues).map(Number),...breaks,...invalid]);
+  const label=t.quarantined?'隔离文件 · ':'';
+  el('overview').textContent=label+info.frames+' 帧 · '+(t.ms?'实测跨度 ':'估算跨度 ')+(stamp(info.frames-1)/1000).toFixed(3)+' s · 动作无效 '+invalid.size+' 帧 · 动作值未变 '+same.size+' 帧';
+  el('scanResult').textContent='';el('scan').disabled=false;
+  el('legend').textContent='橙色 缺失或异常'+(t.ms?'　红色 时间缺口 '+breaks.size+' 处':'　旧文件无时间戳')+'　紫色 相邻图像相同（需检查）';
+  el('jump').disabled=!flags.size;
+}
+function diagnostics(i){
+  const t=info.timing, messages=[...(t.issues[i]||[])];
+  if(invalid.has(i))messages.push('动作无效'+(t.dt?.[i]===null?'（末行无下一帧）':''));
+  if(breaks.has(i))messages.push('到下一帧时间不连续');
+  if(repeated.has(i))messages.push(repeated.get(i).join('、')+' 与上一帧像素完全相同');
+  const note=el('diagnosis');
+  note.classList.toggle('warn',messages.length>0||t.quarantined);
+  if(same.has(i))messages.push('动作数值与上一帧相同');
+  note.textContent=messages.join('　')||'当前行动作有效';
+  const offsets=Object.entries(t.offsets).filter(([k])=>k!=='img_front').map(([k,a])=>{
+    const name=k.replace('img_right','右腕').replace('img_left','左腕').replace('leader_arm_','主臂 ').replace('follower_arm_','从臂 ').replace('action_','下一动作 ').replace('right','右').replace('left','左').replace('_pose','位姿');
+    return name+' '+millis(a[i]);
+  });
+  el('clock').textContent=t.ms?'到下一帧 '+millis(t.dt[i])+'　相对固定相机偏差　'+offsets.join('　'):'无逐帧时间戳，按 '+(info.fps||30)+' FPS 估算，无法判断时间缺口。';
+  const canvas=el('track'),ctx=canvas.getContext('2d'),w=canvas.width=canvas.clientWidth||800;
+  ctx.fillStyle='#dbe5eb';ctx.fillRect(0,4,w,16);
+  const mark=(j,color,width)=>{ctx.fillStyle=color;ctx.fillRect(fraction(j)*(w-3),2,width,20)};
+  for(const j of flags)mark(j,'#cc751b',3);
+  for(const j of breaks)mark(j,'#b83228',Math.max(4,(t.dt[j]/(stamp(info.frames-1)||1))*w));
+  for(const j of repeated.keys())mark(j,'#814cb7',4);
+  mark(i,'#152e42',3);
+  el('frame').textContent='帧 '+i+' / '+(info.frames-1)+' · '+(t.ms?'':'约 ')+(stamp(i)/1000).toFixed(3)+' s';
+}
+function seek(event){
+  const r=event.currentTarget.getBoundingClientRect();
+  const goal=(event.clientX-r.left)/r.width;
+  let best=0;
+  for(let i=1;i<info.frames;i++)if(Math.abs(fraction(i)-goal)<Math.abs(fraction(best)-goal))best=i;
+  stop();el('slider').value=best;show();
+}
+el('track').onclick=seek;
+el('scan').onclick=async()=>{
+  const id=generation;
+  stop();el('scan').disabled=true;el('scanResult').textContent='正在逐像素检查原始 RGB 图像…';
+  try{
+    const result=await json('duplicates');
+    if(id!==generation)return;
+    const labels=[];
+    for(const [key,rows] of Object.entries(result)){
+      labels.push(key+' '+rows.length+' 对');
+      for(const i of rows){
+        flags.add(i);
+        if(!repeated.has(i))repeated.set(i,[]);
+        repeated.get(i).push(key);
+      }
+    }
+    el('scanResult').textContent=labels.length?'相邻像素完全相同　'+labels.join('　'):'没有 RGB 图像';
+    el('jump').disabled=!flags.size;show();
+  }catch(e){if(id===generation){el('scanResult').textContent=e.message;el('scan').disabled=false}}
+};
+el('jump').onclick=()=>{
+  const rows=[...flags].sort((a,b)=>a-b);
+  if(!rows.length)return;
+  stop();el('slider').value=rows.find(j=>j>+el('slider').value)??rows[0];show();
+};
+document.addEventListener('keydown',e=>{
+  if(!info||e.altKey||e.metaKey||e.ctrlKey||e.target.matches('select,input,button'))return;
+  if(e.code==='Space'){e.preventDefault();el('play').click()}
+  if(['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();stop();step(e.code==='ArrowLeft'?-1:1)}
+});
 async function openEpisode(){
   stop();const id=++generation;++request;info=null;el('detail').hidden=true;el('status').textContent='';
   if(!el('ep').value){el('status').textContent='目录中没有 episode_*.hdf5';return}
   try{
-    const result=await json('info');if(id!==generation)return;info=result;
+    const result=await json('info');if(id!==generation)return;info=result;initializeTimeline();
     el('slider').max=info.frames-1;el('slider').value=0;
     el('cameras').replaceChildren();el('cards').replaceChildren();cards=[];
     pictures=Object.entries(info.cameras).map(([key,name])=>{const fig=element('figure',''),img=new Image();fig.append(img,element('figcaption',name));el('cameras').append(fig);return {key,fig,img}});
     for(const [sideIndex,side] of info.sides.entries())for(const label of Object.keys(info.series)){
-      const box=element('article',''),canvas=element('canvas',''),readout=element('pre','');canvas.width=700;canvas.height=150;
+      const box=element('article',''),canvas=element('canvas',''),readout=element('pre','');canvas.width=700;canvas.height=150;canvas.onclick=seek;
       box.append(element('h2',sides[side]+label),canvas,readout);el('cards').append(box);
       cards.push({canvas,readout,label,offset:sideIndex*info.width})
     }
@@ -51,14 +153,14 @@ function chart(card,index){
   const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
   const finite=v.filter(Number.isFinite);if(!finite.length)return;
   const lo=Math.min(...finite),hi=Math.max(...finite),span=hi-lo||1;
-  const x=i=>4+i/Math.max(info.frames-1,1)*(w-8),y=n=>hi===lo?h/2:8+(hi-n)/span*(h-16);
+  const x=i=>4+fraction(i)*(w-8),y=n=>hi===lo?h/2:8+(hi-n)/span*(h-16);
   ctx.strokeStyle=label.startsWith('主')?'#17796a':'#3762a6';ctx.lineWidth=2;ctx.beginPath();let pen=false;
-  v.forEach((n,k)=>{if(!Number.isFinite(n)){pen=false;return}ctx[pen?'lineTo':'moveTo'](x(info.indices[k]),y(n));pen=true});ctx.stroke();
+  v.forEach((n,k)=>{if(k&&breaks.has(info.indices[k-1]))pen=false;if(!Number.isFinite(n)){pen=false;return}ctx[pen?'lineTo':'moveTo'](x(info.indices[k]),y(n));pen=true});ctx.stroke();
   ctx.font='18px sans-serif';ctx.fillStyle='#415b69';ctx.fillText(hi.toFixed(3),6,19);if(hi!==lo)ctx.fillText(lo.toFixed(3),6,h-2);
   ctx.strokeStyle='#b64623';ctx.beginPath();ctx.moveTo(x(index),0);ctx.lineTo(x(index),h);ctx.stroke()
 }
 async function show(){
-  if(!info)return;clearTimeout(timer);const i=Number(el('slider').value),id=++request;
+  if(!info)return;const started=performance.now();clearTimeout(timer);const i=Number(el('slider').value),id=++request;
   try{
     const [values,images]=await Promise.all([json('values',{i}),Promise.all(pictures.map(async p=>{const img=new Image();img.src=url('image',{i,camera:p.key});await img.decode();return img}))]);
     if(id!==request)return;
@@ -69,8 +171,8 @@ async function show(){
       const unit=k=>card.label.includes('力')?(k===6?' N':''):card.label.includes('速度')?(k<6?' rad/s':card.label.startsWith('主')?' m/s':''):k===6||(card.label.includes('末端')&&k<3)?' m':' rad';
       card.readout.textContent=vals.map((v,k)=>names[k]+' '+(v===null?'—':v.toFixed(4)+unit(k))).join('   ');chart(card,i)
     }
-    el('frame').textContent='帧 '+i+' / '+(info.frames-1);el('status').textContent='';
-    if(playing){if(i>=info.frames-1)stop();else timer=setTimeout(()=>step(1),1000/(info.fps||30))}
+    diagnostics(i);el('status').textContent='';
+    if(playing){if(i>=info.frames-1)stop();else timer=setTimeout(()=>step(1),Math.max(0,(stamp(i+1)-stamp(i))/Number(el('speed').value)-(performance.now()-started)))}
   }catch(e){if(id===request)fail(e)}
 }
 function step(d){el('slider').value=Number(el('slider').value)+d;show()}
