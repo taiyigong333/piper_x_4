@@ -39,3 +39,15 @@ idle_seconds: 3.0
 idle_threshold: 0.001
 # 各路消息相对固定相机的最大绝对偏差。
 sync_tolerance_ms: 20.0
+
+# 追加记录组帧前的独立话题。只在录制期间缓存，不改变同步频率。
+record_raw: true
+wait_seconds: 0.3
+status_timeout_ms: 100.0
+follower_arm_left_status_topic: /follower/arm_status_left
+follower_arm_right_status_topic: /follower/arm_status_right
+# 默认沿用外部启动的设备。空字符串和 0 表示沿用各自的设备配置。
+start_devices: false
+resolution: ""
+camera_fps: 0
+arm_hz: 0

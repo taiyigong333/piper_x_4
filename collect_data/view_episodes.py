@@ -16,6 +16,7 @@ from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side
 
 FIELDS = {
     "主臂 · 下一时刻动作": "action",
+    "训练动作 · 含等待补值": "action_train",
     "主臂 · 同帧关节目标": "observations/leader/qpos",
     "主臂 · 目标速度（差分）": "observations/leader/qvel",
     "主臂 · 末端目标（正解）": "observations/leader/eef_pose",
@@ -25,6 +26,24 @@ FIELDS = {
     "从臂 · 速度": "observations/qvel",
     "从臂 · 力反馈": "observations/effort",
 }
+
+
+def raw_summary(file):
+    """只读时间向量，主臂停发时不把整个视频长度当作有效发布时长。"""
+    rows = []
+    for side, group in file.get("raw", {}).items():
+        for key in ("leader", "follower", "pose"):
+            if key not in group:
+                continue
+            stream = group[key]
+            stamps = stream["timestamps_ns"][:]
+            delta = np.diff(stamps)
+            positive = delta[delta > 0]
+            rows.append(dict(side=side, stream=key, samples=len(stamps),
+                             invalid=int(np.count_nonzero(~stream["valid"][:])),
+                             hz=round(1e9/np.median(positive), 1) if len(positive) else None,
+                             max_ms=round(float(positive.max())/1e6, 2) if len(positive) else None))
+    return rows
 
 
 def timeline(file):
@@ -38,6 +57,20 @@ def timeline(file):
                   issues={}, gaps=[], ms=None, dt=None, offsets={})
     if "timestamps/img_front" not in file:
         return result
+    if "action_train" in file:
+        result.update(waiting={}, filled={}, verified={}, training_ms={})
+    for side in ("left", "right"):
+        group = file.get(f"status/{side}")
+        if group is None or "filled" not in result:
+            continue
+        ns = group["training_timestamp_ns"][:]
+        result["training_ms"][side] = np.where(ns >= 0, (ns-file["timestamps/img_front"][:])/1e6, None).tolist()
+        for i in np.flatnonzero(group["verified_static_gap"][:]):
+            result["verified"].setdefault(int(i), []).append(side)
+        for i in np.flatnonzero(group["is_waiting"][:]):
+            result["waiting"].setdefault(int(i), []).append(side)
+        for i in np.flatnonzero(group["action_source"][:] == 2):
+            result["filled"].setdefault(int(i), []).append(side)
     times = file["timestamps"]
     front = times["img_front"][:]
     # 先在服务器用 int64 相减，避免浏览器直接读 Unix 纳秒时丢失精度。
@@ -55,11 +88,20 @@ def timeline(file):
             invalid |= ~good
         reasons = file.get(f"errors/{key}")
         for i in np.flatnonzero(~good):
+            # 已归类的等待缺报单独展示，其他侧或其他流异常仍保留。
+            if key.startswith("leader_arm_") and key[11:] in result.get("waiting", {}).get(int(i), []):
+                continue
+            if key.startswith("action_") and key[7:] in result.get("filled", {}).get(int(i), []):
+                continue
             reason = reasons.asstr()[i] if reasons is not None else ""
             result["issues"].setdefault(int(i), []).append(f"{key} · {reason or '无有效值'}")
         indices = np.flatnonzero(good)
         for i in indices[1:][np.diff(stamps[indices]) <= 0]:
             result["issues"].setdefault(int(i), []).append(f"{key} · 时间戳重复或倒退")
+    if "action_train" in file:
+        invalid = ~np.isfinite(file["action_train"][:]).all(axis=1)
+        for side in result["training_ms"]:
+            invalid |= ~file[f"status/{side}/training_valid"][:]
     result["invalid"] = np.flatnonzero(invalid).tolist()
     return result
 
@@ -89,12 +131,15 @@ def describe(file):
         for camera, ds in file.get(f"observations/{group}", {}).items():
             if len(ds) != count:
                 raise ValueError(f"{camera} 图像数与动作数不一致")
-            cameras[f"{group}/{camera}"] = camera + (" · 深度" if group == "images_depth" else "")
+            cameras[f"{group}/{camera}"] = camera + f" · {ds.shape[2]}×{ds.shape[1]}" + (" · 深度" if group == "images_depth" else "")
     # 长轨迹仅抽样绘制趋势，当前帧读数仍按原始索引获取。
     indices = np.linspace(0, count - 1, min(count, 800), dtype=int)
     timing = timeline(file)
     # 缺口及恢复处即使在长序列中也要保留，避免误画连续曲线。
     bad = np.array(sorted(set(timing["issues"]) | set(timing["invalid"]) | set(timing["gaps"])), dtype=int)
+    if "filled" in timing:
+        # 短等待段也保留边界，原始动作图不可跨缺失插值。
+        bad = np.union1d(bad, np.asarray(list(timing["filled"])+list(timing["waiting"]), dtype=int))
     if bad.size:
         edges = bad[np.r_[True, np.diff(bad) > 1] | np.r_[np.diff(bad) > 1, True]]
         indices = np.unique(np.r_[indices, edges-1, edges, edges+1].clip(0, count-1))
@@ -106,7 +151,7 @@ def describe(file):
             series[label] = numeric(file[key][indices])
     return dict(sides=ARM_SIDES[side], width=ARM_WIDTH, frames=count,
                 fps=float(file.attrs["frame_rate"]) if "frame_rate" in file.attrs else None,
-                timing=timing, cameras=cameras, indices=indices.tolist(), series=series)
+                raw=raw_summary(file), timing=timing, cameras=cameras, indices=indices.tolist(), series=series)
 
 
 def numeric(data):

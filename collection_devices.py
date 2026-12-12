@@ -1,0 +1,94 @@
+"""按需启动只读采集设备，复用原 launch 的 config 覆盖机制。"""
+import re
+import signal
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import yaml
+
+from hdf5_layout import ARM_SIDES
+from piper_config import load_config, merge_config
+
+
+def device_settings(args):
+    cameras = load_config("cameras")
+    arms = load_config("arms")
+    roles = ("front", *ARM_SIDES[args.side])
+    profiles = {}
+    for role in roles:
+        camera = merge_config(cameras["camera_defaults"], cameras["cameras"][role])
+        resolution, fps = camera["profile"].rsplit("x", 1)
+        profiles[role] = f"{args.resolution or resolution}x{args.camera_fps or fps}"
+    rates = {}
+    for side in ARM_SIDES[args.side]:
+        settings = merge_config(arms["arm_defaults"], arms["arms"][side])
+        rates[side] = args.arm_hz or settings["publish_hz"]
+    return profiles, rates
+
+
+def validate_devices(parser, args):
+    if args.resolution and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", args.resolution):
+        parser.error("--resolution 格式应为 宽x高，例如 640x480")
+    if min(args.arm_hz, args.camera_fps) < 0:
+        parser.error("设备频率不能为负，0 表示继承配置")
+    if (args.resolution or args.camera_fps or args.arm_hz) and not args.start_devices:
+        parser.error("设备参数需要 --start_devices，无法通过录制器修改外部运行中的设备")
+    if args.start_devices and (args.fix_zero != "none" or (args.side == "both" and args.restore_before_recording)):
+        parser.error("一键启动仅支持只读采集，请关闭回零和恢复服务")
+
+
+@contextmanager
+def recording_devices(args, node):
+    if not args.start_devices:
+        yield
+        return
+    profiles, rates = device_settings(args)
+    names = {f"camera_{role[0]}" for role in profiles} | {f"piper_{side}" for side in rates}
+    # 先给 DDS 留出发现时间，禁止重复启动已在运行的设备节点。
+    time.sleep(1)
+    existing = names.intersection(node.get_node_names())
+    if existing:
+        raise RuntimeError(f"设备节点已运行 {sorted(existing)}，请使用外部录制流程或先关闭原节点")
+    print(f"请求 RGB 档位 {profiles}，机械臂发布 Hz {rates}，组帧 {args.frame_rate} Hz")
+    root = Path(__file__).resolve().parent
+    processes = []
+    with tempfile.TemporaryDirectory(prefix="piper-collect-") as directory:
+        # 配置由启动文件再次与本地设置合并，保留相机序列号、曝光和固件。
+        config = Path(directory) / "override.yaml"
+        config.write_text(yaml.safe_dump({
+            "cameras": {role: {"profile": value} for role, value in profiles.items()},
+            "arms": {side: {"publish_hz": hz} for side, hz in rates.items()},
+        }))
+        selection = "all" if args.side == "both" else args.side
+        commands = [
+            [root/"start_mode0.sh", f"side:={args.side}"],
+            [root/"start_cam.sh", f"cameras:={selection}", f"depth:={str(args.use_depth_image).lower()}"],
+        ]
+        try:
+            for cmd in commands:
+                processes.append(subprocess.Popen([*cmd, f"config:={config}"], cwd=root,
+                                                  stdin=subprocess.DEVNULL, start_new_session=True))
+            deadline = time.monotonic() + 35
+            while True:
+                if any(p.poll() is not None for p in processes):
+                    raise RuntimeError("设备启动失败，请检查上方 ROS 日志")
+                if names.issubset(node.get_node_names()):
+                    break
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"等待设备节点超时，未发现 {names.difference(node.get_node_names())}")
+                time.sleep(.2)
+            yield
+        finally:
+            # 只关闭本次创建的 launch，让它负责清理自己的子进程。
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGINT)
+            for proc in processes:
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    proc.wait(timeout=5)

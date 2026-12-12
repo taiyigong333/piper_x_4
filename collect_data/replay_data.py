@@ -16,7 +16,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
-from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side, split_arm_values
+from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side, resolved_actions, split_arm_values
 from piper_config import parse_workflow
 from ros_runtime import WallRate
 
@@ -30,7 +30,7 @@ def load_hdf5(dataset_dir, dataset_name):
         if root.attrs.get("quarantined", False):
             raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
         qpos = root["/observations/qpos"][()]
-        action = root["/action"][()]
+        action = resolved_actions(root)
         eef_pose = root["/observations/eef_pose"][()]
 
         side = read_episode_side(root, qpos, action, eef_pose)

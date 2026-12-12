@@ -9,7 +9,7 @@ import rclpy
 from cv_bridge import CvBridge
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from piper_msgs.msg import PosCmd
+from piper_msgs.msg import PiperStatusMsg, PosCmd
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Bool, Header, Int32, String
 
@@ -106,6 +106,10 @@ class RosOperator:
         return queue_names
 
     def _init_queues(self):
+        self.recording = False
+        self.episode_start_ns = None
+        self.raw_streams = {}
+        self.status_samples = {}
         self.stamp_errors = {}
         self.last_received_ns = {}
         self.pending_front = None
@@ -120,19 +124,30 @@ class RosOperator:
     def init(self):
         self.reset()
 
-    def reset(self):
+    def reset(self, start_ns=None):
         if self.mode == "collection":
             with self.collection_ready:
                 self._init_queues()
+                self.episode_start_ns = start_ns
+                self.status_samples = {side: [] for side in getattr(self, "collection_sides", ())}
+                if getattr(self.args, "record_raw", False):
+                    self.raw_streams = {name: [] for name in self.collection_streams if not name.startswith("img_")}
+                self.recording = True
         else:
             self._init_queues()
 
     def _make_queue_callback(self, attr_name, stamp_now=False):
+        stream = next((k for k, (attr, _) in getattr(self, "collection_streams", {}).items()
+                       if attr == attr_name), None)
+
         def _callback(msg):
             data = (self.node.get_clock().now().nanoseconds, msg) if stamp_now else msg
             if self.mode == "collection":
                 with self.collection_ready:
                     ns = stamp_ns(data)
+                    # 回车时仍有在途的曝光帧。按源时间排除录制起点之前的样本。
+                    if self.episode_start_ns is not None and ns < self.episode_start_ns:
+                        return
                     if ns <= self.last_received_ns.get(attr_name, 0):
                         if attr_name not in self.stamp_errors:
                             print(f"时间戳无效、重复或倒退，丢弃 {attr_name} {ns}")
@@ -140,12 +155,23 @@ class RosOperator:
                         return
                     self.stamp_errors.pop(attr_name, None)
                     self.last_received_ns[attr_name] = ns
+                    # 在最近邻匹配丢弃多余关节样本前独立保留每个新时间戳。
+                    if self.recording and stream in self.raw_streams:
+                        self.raw_streams[stream].append(data)
                     getattr(self, attr_name).append(data)
                     self.collection_ready.notify()
             else:
                 getattr(self, attr_name).append(data)
 
         return _callback
+
+    def _status_callback(self, side):
+        def append(msg):
+            with self.collection_ready:
+                if self.recording:
+                    self.status_samples[side].append(
+                        (self.node.get_clock().now().nanoseconds, msg.arm_status, msg.err_code))
+        return append
 
     def _register_subscribers(self, subscriber_specs):
         for topic, msg_type, callback in subscriber_specs:
@@ -215,7 +241,9 @@ class RosOperator:
         # 旧相机只有 400 行有效深度，保留原版上下补零的位置和像素值。
         if image.shape == (400, 640):
             return cv2.copyMakeBorder(image, 40, 40, 0, 0, cv2.BORDER_CONSTANT, value=0)
-        raise ValueError(f"Expected 480x640 or 400x640 depth image (height x width), got {image.shape}")
+        if image.ndim != 2:
+            raise ValueError(f"深度图必须为二维，收到 {image.shape}")
+        return image
 
     def _peek_latest_message(self, queue):
         return queue[-1]
@@ -325,6 +353,7 @@ class RosOperator:
                             stamps[name] = stamp_ns(msg)
                         self.last_collection_ns = stamps
                         self.collection_errors = errors
+                        self.future_streams = {k for k in errors if offsets.get(k, 0) > tolerance}
                         break
                     if images_ready:
                         wait = min(wait, self.arm_deadline - now)
@@ -488,6 +517,9 @@ class RosOperator:
         self.node = Node(node_name)
 
         if self.mode == "collection":
+            for side in self.collection_sides:
+                self.node.create_subscription(PiperStatusMsg, getattr(self.args, f"follower_arm_{side}_status_topic"),
+                                              self._status_callback(side), 100)
             self._register_subscribers(
                 (getattr(self.args, f"{name}_topic"), msg_type, self._make_queue_callback(queue, msg_type is PosCmd))
                 for name, (queue, msg_type) in self.collection_streams.items()
@@ -591,6 +623,8 @@ class RosOperator:
         while rclpy.ok():
             key = keyboard_handler.get_key()
             if key == " " or auto_stop:
+                with self.collection_ready:
+                    self.recording = False
                 print("停止原因：静止计时达到阈值" if auto_stop else "停止原因：收到空格")
                 print(
                     "\n\033[33m\nRecording paused. Press 's' to SAVE or 'q' to DISCARD: \033[0m",
@@ -643,9 +677,10 @@ class RosOperator:
             leaders = {"left": leader_arm_left, "right": leader_arm_right}
             observation["timestamps"] = self.last_collection_ns
             observation["errors"] = self.collection_errors
+            observation["future_streams"] = self.future_streams
             if self.collection_errors != last_warning:
                 if self.collection_errors:
-                    print(f"错误：第 {count} 帧 {self.collection_errors}，继续录制，保存时整段隔离", flush=True)
+                    print(f"第 {count} 帧缺报或异常 {self.collection_errors}，继续录制，保存时判定等待或隔离", flush=True)
                 elif last_warning:
                     print(f"第 {count} 帧恢复同步")
                 last_warning = self.collection_errors

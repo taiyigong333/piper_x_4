@@ -53,7 +53,8 @@ class DynamicRecordingTest(unittest.TestCase):
         with patch("ros_operator.rclpy.ok", return_value=True):
             steps, actions, choice = self.op.process(keyboard)
         self.assertEqual(choice, "s")
-        return save_data(self.op.args, steps, actions, self.path)
+        return save_data(self.op.args, steps, actions, self.path,
+                         raw=self.op.raw_streams, status=self.op.status_samples)
 
     def test_static_zero_and_next_action(self):
         t = 1797086287000000123
@@ -114,3 +115,88 @@ class DynamicRecordingTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(frame[-1].position[0], .2)
         self.assertEqual(self.op.last_collection_ns["leader_arm_right"], 10**9)
+
+    def test_wait_uses_next_follower_without_modifying_raw(self):
+        self.op.args.wait_seconds = .06
+        self.op.bridge = SimpleNamespace(imgmsg_to_cv2=lambda msg, enc: np.zeros((60, 80, 3), np.uint8))
+        for i in range(5):
+            stamp = 10**9 + i * 33_000_000
+            self.send(stamp, ["leader_arm_right"] if i else [], .1+i*.0001)
+            self.op.status_samples["right"].append((stamp, 0, 0))
+            # 两次视频帧之间的额外反馈不能被组帧吞掉。
+            self.send(stamp+5_000_000, ["img_front", "img_right", "leader_arm_right"], .1+i*.0001)
+        saved = self.record([None]*5 + [" "])
+        self.assertEqual(saved, self.path)
+        self.assertFalse(self.op.recording)
+        self.send(2*10**9)
+        self.assertEqual(len(self.op.raw_streams["leader_arm_right"]), 1)
+        with h5py.File(saved+".hdf5") as f:
+            self.assertFalse(f.attrs["quarantined"])
+            self.assertEqual(f["observations/images/cam_high"].shape, (4,60,80,3))
+            self.assertEqual(f["raw/right/follower/qpos"].shape, (10,7))
+            self.assertEqual(f["raw/right/leader/qpos"].shape, (1,7))
+            self.assertEqual(f["raw/right/pose/eef_pose"].shape, (10,6))
+            self.assertTrue(np.isnan(f["action_raw"][:]).all())
+            np.testing.assert_array_equal(f["status/right/is_waiting"][:], [False,True,True,True])
+            np.testing.assert_array_equal(f["status/right/action_source"][:], [2]*4)
+            np.testing.assert_allclose(f["action_train"][:,0], [.1001,.1002,.1003,.1004])
+            self.assertTrue(f["status/right/training_valid"][:].all())
+        action, _, _ = load_hdf5(str(Path(saved).parent), "episode_0")
+        np.testing.assert_allclose(action[:,0], [.1001,.1002,.1003,.1004])
+        with h5py.File(saved+".hdf5","r+") as f:
+            f["status/right/action_source"][0] = 0
+        with self.assertRaises(ValueError):
+            load_hdf5(str(Path(saved).parent), "episode_0")
+
+    def test_motion_or_fault_never_filled(self):
+        self.op.args.wait_seconds = .05
+        for i in range(6):
+            stamp = 10**9 + i*33_000_000
+            self.send(stamp, ["leader_arm_right"], i*.01 if i<3 else .03)
+            self.op.status_samples["right"].append((stamp, 0, int(i>=3)))
+        saved = self.record([None]*6 + [" "])
+        self.assertEqual(Path(saved).parent.name, "errors")
+        with h5py.File(saved+".hdf5") as f:
+            self.assertFalse(f["status/right/is_waiting"][:].any())
+            self.assertTrue(np.isnan(f["action_train"][:]).all())
+            self.assertEqual(f["raw/right/leader/qpos"].shape, (0,7))
+
+    def test_camera_gap_requires_continuous_static_evidence(self):
+        self.op.args.wait_seconds = .06
+        for i in range(21):
+            stamp = 10**9 + i*5_000_000
+            skip = ["leader_arm_right"]
+            if i not in (0, 14, 20):
+                skip += ["img_front", "img_right"]
+            self.send(stamp, skip, .2)
+            self.op.status_samples["right"].append((stamp, 0, 0))
+        saved = self.record([None]*3 + [" "])
+        self.assertEqual(saved, self.path)
+        with h5py.File(saved+".hdf5") as f:
+            self.assertFalse(f["valid/continuous"][0])
+            self.assertTrue(f["status/right/verified_static_gap"][0])
+            self.assertEqual(f["status/right/action_source"][0], 2)
+            np.testing.assert_allclose(f["action_train"][0], .2)
+
+    def test_motion_hidden_in_camera_gap(self):
+        self.op.args.wait_seconds = .06
+        for i in range(31):
+            stamp = 10**9 + i*5_000_000
+            skip = ["leader_arm_right"]
+            if i not in (0, 14, 22, 30):
+                skip += ["img_front", "img_right"]
+            self.send(stamp, skip, .4 if i==7 else .2)
+            self.op.status_samples["right"].append((stamp, 0, 0))
+        saved = self.record([None]*4+[" "])
+        self.assertEqual(Path(saved).parent.name, "errors")
+        with h5py.File(saved+".hdf5") as f:
+            self.assertFalse(f["status/right/verified_static_gap"][0])
+            self.assertTrue(np.isnan(f["action_train"][0]).all())
+
+    def test_drop_inflight_frames_before_enter(self):
+        self.op.reset(start_ns=2_000_000_000)
+        self.send(10**9)
+        self.assertFalse(self.op.get_collection_frame()[0])
+        self.send(2*10**9)
+        self.assertTrue(self.op.get_collection_frame()[0])
+        self.assertEqual(len(self.op.raw_streams["leader_arm_right"]), 1)

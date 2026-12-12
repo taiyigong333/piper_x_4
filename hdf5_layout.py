@@ -26,3 +26,30 @@ def split_arm_values(values, sides):
     for index, side in enumerate(sides):
         offset = index * ARM_WIDTH
         yield side, values[offset : offset + ARM_WIDTH]
+
+
+def resolved_actions(root):
+    """只在原始整侧缺报且下一帧已判为等待时采用补值，其他异常拒绝执行。"""
+    import numpy as np
+
+    actions = root["action"][:]
+    if np.isfinite(actions).all():
+        return actions
+    if "action_train" not in root or root["action_train"].shape != actions.shape:
+        raise ValueError("原始动作缺失且没有同形训练动作")
+    for k, side in enumerate(ARM_SIDES[root.attrs["arm_side"]]):
+        block = slice(k*ARM_WIDTH, (k+1)*ARM_WIDTH)
+        missing = np.flatnonzero(~np.isfinite(actions[:, block]).all(axis=1))
+        if not len(missing):
+            continue
+        status = root[f"status/{side}"]
+        # 文件最后一行的动作可能来自未作为观测落盘的尾帧。
+        if (not np.isnan(actions[missing, block]).all()
+                or not np.all(status["action_source"][:][missing] == 2)
+                or not status["training_valid"][:][missing].all()
+                or not status["next_is_waiting"][:][missing].all()):
+            raise ValueError(f"{side} 含非等待缺报或跨时间缺口动作，禁止回放或转换")
+        actions[missing, block] = root["action_train"][:][missing, block]
+    if not np.isfinite(actions).all():
+        raise ValueError("存在非有限的动作值")
+    return actions

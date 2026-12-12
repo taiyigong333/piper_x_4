@@ -6,6 +6,7 @@ import sys
 import termios
 import time
 import tty
+from contextlib import ExitStack
 from threading import Event
 
 import h5py
@@ -19,6 +20,8 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
+from collection_devices import device_settings, recording_devices, validate_devices
+from episode_signals import label_episode, write_raw, write_training
 from hdf5_layout import ARM_SIDES, ARM_WIDTH
 from piper_config import parse_workflow
 from ros_operator import RosOperator
@@ -99,11 +102,26 @@ def configure_zero_mode(args, node):
     print(f"\033[32m{args.fix_zero} arm zero-position mode requested.\033[0m")
 
 
-def save_data(args, timesteps, actions, dataset_path):
+def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
     observations = [ts.observation for ts in timesteps]
     timed = "timestamps" in observations[0]
-    errors = sorted({f"{name}:{reason}" for obs in observations
-                     for name, reason in obs.get("errors", {}).items()})
+    status = status or {}
+    labels = label_episode(args, observations, status, raw) if timed else {}
+    errors = set()
+    # 跨长缺口时没有可靠的下一帧动作，即使缺口后恢复了静止也不填。
+    for side, (_, waiting, verified) in labels.items():
+        if any(state or code for _, state, code in status.get(side, [])):
+            errors.add(f"follower_arm_{side}:status_fault")
+        for i in np.flatnonzero(waiting):
+            if i and not verified[i-1] and (observations[i]["timestamps"]["img_front"] -
+                      observations[i-1]["timestamps"]["img_front"] > 1.5e9/args.frame_rate):
+                errors.add(f"leader_arm_{side}:gap_before_wait")
+    for i, obs in enumerate(observations):
+        for name, reason in obs.get("errors", {}).items():
+            if any(name == f"leader_arm_{side}" and waiting[i] for side, (_, waiting, _) in labels.items()):
+                continue
+            errors.add(f"{name}:{reason}")
+    errors = sorted(errors)
     if timed and len(observations) != len(actions) + 1:
         raise ValueError("下一帧动作需要额外一帧观测")
     if errors:
@@ -162,6 +180,12 @@ def save_data(args, timesteps, actions, dataset_path):
     with h5py.File(dataset_path + ".hdf5", "w", rdcc_nbytes=1024**2 * 2) as root:
         root.attrs["arm_side"] = args.side
         root.attrs["frame_rate"] = args.frame_rate
+        if timed and args.start_devices:
+            profiles, rates = device_settings(args)
+            for role, profile in profiles.items():
+                root.attrs[f"requested_rgb_{role}"] = profile
+            for side, rate in rates.items():
+                root.attrs[f"requested_arm_hz_{side}"] = rate
         if timed:
             write_timing(root, args, observations, data_size, errors)
         obs = root.create_group("observations")
@@ -172,23 +196,20 @@ def save_data(args, timesteps, actions, dataset_path):
         for field in leader_fields:
             dataset = leader_group.create_dataset(field, (data_size, arm_width), dtype="f4")
             dataset.attrs["source"] = sources[field]
-        image = obs.create_group("images")
-        for cam_name in args.camera_names:
-            _ = image.create_dataset(
-                cam_name,
-                (data_size, 480, 640, 3),
-                dtype="uint8",
-                chunks=(1, 480, 640, 3),
-            )
-        if args.use_depth_image:
-            image_depth = obs.create_group("images_depth")
-            for cam_name in args.camera_names:
-                _ = image_depth.create_dataset(
-                    cam_name,
-                    (data_size, 480, 640),
-                    dtype="uint16",
-                    chunks=(1, 480, 640),
-                )
+        # 各相机独立使用实际分辨率，不因更换相机档位拉伸或裁切。
+        for key in ("images", "images_depth"):
+            if key == "images_depth" and not args.use_depth_image:
+                continue
+            group = obs.create_group(key)
+            for name in args.camera_names:
+                frames = data_dict.pop(f"/observations/{key}/{name}")
+                shape = frames[0].shape
+                if any(frame.shape != shape for frame in frames):
+                    raise ValueError(f"{name} 录制中途分辨率变化，无法写入同一条轨迹")
+                ds = group.create_dataset(name, (data_size, *shape), dtype=frames[0].dtype, chunks=(1, *shape))
+                # 逐帧写入，以免高分辨率录制时复制整段图像。
+                for i, frame in enumerate(frames):
+                    ds[i] = frame
 
         _ = obs.create_dataset("qpos", (data_size, arm_width), dtype="f4")
         _ = obs.create_dataset("qvel", (data_size, arm_width), dtype="f4")
@@ -200,6 +221,13 @@ def save_data(args, timesteps, actions, dataset_path):
         # data_dict write into h5py.File
         for name, array in data_dict.items():
             root[name][...] = array
+        if timed:
+            if raw:
+                write_raw(root, raw, ARM_SIDES[args.side])
+            write_training(root, args, observations, labels, status)
+            for side, (_, wait, _) in labels.items():
+                print(f"{side} 自动等待 {int(wait.sum())} 帧，训练动作补值 "
+                      f"{int((root[f'status/{side}/action_source'][:] == 2).sum())} 行")
     print(f"\033[32m\nSaving: {time.time() - t0:.1f} secs. %s \033[0m\n" % dataset_path)
     return dataset_path
 
@@ -247,6 +275,15 @@ def get_arguments(argv=None):
     parser.add_argument("--idle_seconds", type=float, help="静止持续秒数")
     parser.add_argument("--idle_threshold", type=float, help="静止容差，关节 rad、夹爪 m")
     parser.add_argument("--sync_tolerance_ms", type=float, help="各路相对固定相机最大偏差毫秒")
+    parser.add_argument("--record_raw", action=argparse.BooleanOptionalAction, help="保留组帧前的机械臂话题")
+    parser.add_argument("--wait_seconds", type=float, help="缺报期间判定持续静止的最短秒数")
+    parser.add_argument("--status_timeout_ms", type=float, help="从臂状态允许的最大年龄，毫秒")
+    for side in ("left", "right"):
+        parser.add_argument(f"--follower_arm_{side}_status_topic", type=str)
+    parser.add_argument("--start_devices", action=argparse.BooleanOptionalAction, help="一并启动只读 mode 0 和相机")
+    parser.add_argument("--resolution", type=str, help="RGB 宽x高，需要 --start_devices")
+    parser.add_argument("--camera_fps", type=int, help="RGB 相机频率，需要 --start_devices")
+    parser.add_argument("--arm_hz", type=int, help="机械臂 ROS 发布频率，需要 --start_devices")
     parser.add_argument("--side", choices=tuple(ARM_SIDES), type=str, help="Arm pair(s) to record.")
     parser.add_argument("--camera_names", nargs="+", type=str, help="Image keys in front, left, right order.")
     parser.add_argument("--use_depth_image", action=argparse.BooleanOptionalAction, help="Record depth images.")
@@ -275,6 +312,9 @@ def get_arguments(argv=None):
     parser.add_argument("--zero_arm_service_timeout", type=float, help="Service timeout in seconds.")
     parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
     args = parse_workflow(parser, "collection", argv)
+    validate_devices(parser, args)
+    if min(args.wait_seconds, args.status_timeout_ms) <= 0:
+        parser.error("等待时长和状态时限必须为正")
     if args.idle_seconds <= 0 or args.idle_threshold < 0 or args.sync_tolerance_ms <= 0:
         parser.error("静止时长和同步容差必须为正，静止阈值不能为负")
     if len(args.camera_names) != 3 or len(set(args.camera_names)) != 3:
@@ -325,9 +365,11 @@ def main():
         current_episode_idx = args.episode_idx
 
     rclpy.init()
+    devices = ExitStack()
     ros_operator = None
     try:
         ros_operator = RosOperator(args, mode="collection")
+        devices.enter_context(recording_devices(args, ros_operator.node))
         for name in ros_operator.collection_streams:
             if name.startswith("img_"):
                 print(f"相机订阅 {name} -> {getattr(args, name + '_topic')}", flush=True)
@@ -352,7 +394,7 @@ def main():
             print()
 
             # Clear the data queues before starting new episode
-            ros_operator.reset()
+            ros_operator.reset(start_ns=ros_operator.node.get_clock().now().nanoseconds)
 
             # Collect data until space is pressed
             timesteps, actions, choice = ros_operator.process(keyboard_handler)
@@ -363,7 +405,8 @@ def main():
                     print("\033[31m\nNo data to save (0 frames recorded).\033[0m")
                 else:
                     dataset_path = os.path.join(dataset_dir, "episode_" + str(current_episode_idx))
-                    saved = save_data(args, timesteps, actions, dataset_path)
+                    saved = save_data(args, timesteps, actions, dataset_path,
+                                      raw=ros_operator.raw_streams, status=ros_operator.status_samples)
                     if saved == dataset_path:
                         print(f"Episode {current_episode_idx} 保存成功")
                         current_episode_idx += 1
@@ -371,7 +414,8 @@ def main():
                 # Discard the data
                 print(f"\033[31m\nEpisode discarded. {len(actions)} frames thrown away.\033[0m")
 
-            time.sleep(0.5)  # Brief pause before next episode
+            del timesteps, actions  # 避免在录制下一段时仍占用上一段的图像内存。
+            time.sleep(0.5)
 
     except KeyboardInterrupt:
         print("\n\033[33m\nExiting data collection...\033[0m")
@@ -380,6 +424,7 @@ def main():
         if ros_operator is not None:
             ros_operator.close()
         rclpy.try_shutdown()
+        devices.close()
         print("\033[32mData collection ended.\033[0m")
 
 
