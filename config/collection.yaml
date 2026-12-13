@@ -1,6 +1,10 @@
 # 字段与 collect_data.py 的命令行选项同名。task_name 留空时由命令行指定。
 task_name: null
 dataset_dir: ""
+# 任务下的相对路径，可用 / 分层。描述与注释按本次启动的值写入每个 episode。
+subdir: ""
+language_instruction: ""
+comment: ""
 episode_idx: 0
 frame_rate: 30
 # both 录两对主从，left/right 只录所选侧及全局和该侧腕相机。

@@ -11,7 +11,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side
+from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_metadata, read_episode_side
 
 
 FIELDS = {
@@ -149,7 +149,7 @@ def describe(file):
             if file[key].shape != file["action"].shape:
                 raise ValueError(f"{key} 维度与动作不一致")
             series[label] = numeric(file[key][indices])
-    return dict(sides=ARM_SIDES[side], width=ARM_WIDTH, frames=count,
+    return dict(metadata=read_episode_metadata(file), sides=ARM_SIDES[side], width=ARM_WIDTH, frames=count,
                 fps=float(file.attrs["frame_rate"]) if "frame_rate" in file.attrs else None,
                 raw=raw_summary(file), timing=timing, cameras=cameras, indices=indices.tolist(), series=series)
 

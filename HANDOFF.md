@@ -1,6 +1,11 @@
 # piperx 项目交接
 
-文档更新于 2026-12-12，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/使用说明.md)，能力、接口和数据格式见 [功能说明](docs/功能与数据格式.md)。
+文档更新于 2026-12-13，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/使用说明.md)，能力、接口和数据格式见 [功能说明](docs/功能与数据格式.md)。
+
+## 2026-12-13 任务文本与分层目录
+
+- 采集支持 `--language_instruction`、`--comment` 和 `--subdir`，显式参数优先。详见[使用说明](docs/数据采集.md#任务描述注释和分层目录)。两类文本和任务名、分组路径均写入正常及隔离 HDF5 的 metadata。历史文件不回填。
+- piper_config.episode_directory 统一采集和回放路径。查看器展示当时的文本。双臂 LeRobot 转换支持显式递归和逐文件指令，不读取注释作为训练标签。未更改组帧、时钟、动作补值和真机控制策略。
 
 ## 2026-12-12 高频采集、自动等待与回放
 

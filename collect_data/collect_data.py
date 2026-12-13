@@ -18,12 +18,12 @@ from pyAgxArm.utiles.mdh_kinematics import fk_from_mdh, get_mdh
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
-    sys.path.append(PROJECT_ROOT)
+    sys.path.insert(0, PROJECT_ROOT)
 
 from collection_devices import device_settings, recording_devices, validate_devices
 from episode_signals import label_episode, write_raw, write_training
 from hdf5_layout import ARM_SIDES, ARM_WIDTH
-from piper_config import parse_workflow
+from piper_config import episode_directory, parse_workflow
 from ros_operator import RosOperator
 
 
@@ -178,6 +178,10 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
 
     t0 = time.time()
     with h5py.File(dataset_path + ".hdf5", "w", rdcc_nbytes=1024**2 * 2) as root:
+        # 固化当时的文本，避免日后配置变更影响原始样本。两种保存路径共用这里。
+        metadata = root.create_group("metadata")
+        for field in ("task_name", "subdir", "language_instruction", "comment"):
+            metadata.create_dataset(field, data=getattr(args, field), dtype=h5py.string_dtype("utf-8"))
         root.attrs["arm_side"] = args.side
         root.attrs["frame_rate"] = args.frame_rate
         if timed and args.start_devices:
@@ -268,6 +272,9 @@ def write_timing(root, args, observations, size, errors):
 def get_arguments(argv=None):
     parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
     parser.add_argument("--dataset_dir", type=str, help="Dataset directory.")
+    parser.add_argument("--language_instruction", type=str, help="写入每段 HDF5 的任务描述")
+    parser.add_argument("--comment", type=str, help="本次采集注释，仅供记录")
+    parser.add_argument("--subdir", type=str, help="任务下的相对路径，例如 dynamic_pick/slow")
     parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
     parser.add_argument("--episode_idx", type=int, help="Starting episode index. Use 0 for automatic numbering.")
     parser.add_argument("--frame_rate", type=int, help="Collection rate in Hz.")
@@ -348,11 +355,11 @@ def get_next_episode_idx(dataset_dir):
 
 def main():
     args = get_arguments()
-    dataset_dir = os.path.join(args.dataset_dir, args.task_name)
+    dataset_dir = episode_directory(args)
 
-    # Create dataset directory if it doesn't exist
-    if not os.path.exists(dataset_dir):
-        os.makedirs(dataset_dir)
+    dataset_dir.mkdir(parents=True, exist_ok=True)
+    print(f"保存目录 {dataset_dir}\n任务描述 {args.language_instruction or '（未设置）'}"
+          f"\n采集注释 {args.comment or '（未设置）'}", flush=True)
 
     # Initialize keyboard handler
     keyboard_handler = KeyboardHandler()

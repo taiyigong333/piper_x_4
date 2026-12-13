@@ -88,10 +88,14 @@ class DynamicRecordingTest(unittest.TestCase):
             load_hdf5(str(Path(saved).parent), "episode_0")
 
     def test_single_frame_without_arms(self):
+        self.op.args.language_instruction = "等木块到达"
+        self.op.args.comment = "断流测试"
         self.send(10**9, [k for k in self.op.collection_streams if not k.startswith("img_")])
         saved = self.record([None, " "])
         with h5py.File(saved + ".hdf5") as f:
             self.assertIn("leader_arm_right:missing", f.attrs["error_types"])
+            self.assertEqual(f["metadata/comment"].asstr()[()], "断流测试")
+            self.assertEqual(f["metadata/language_instruction"].asstr()[()], "等木块到达")
             self.assertTrue(np.isnan(f["observations/qpos"][0]).all())
             self.assertEqual(f["timestamps/action_right"][0], -1)
 

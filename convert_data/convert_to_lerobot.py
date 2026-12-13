@@ -15,8 +15,9 @@ from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
 
 PROJECT_ROOT = str(Path(__file__).resolve().parents[1])
 if PROJECT_ROOT not in sys.path:
-    sys.path.append(PROJECT_ROOT)
+    sys.path.insert(0, PROJECT_ROOT)
 
+from hdf5_layout import read_episode_metadata, resolved_actions
 from piper_config import load_config
 
 DEFAULT_COLLECT = "teleop"
@@ -99,7 +100,6 @@ def _load_hdf5_arrays(episode_path: str | Path) -> dict:
     with h5py.File(episode_path) as f:
         if f.attrs.get("quarantined", False):
             raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
-        from hdf5_layout import resolved_actions
         actions = resolved_actions(f)
         data = {
             "state_images_cam_high": np.array(f["observations/images/cam_high"]),
@@ -108,6 +108,7 @@ def _load_hdf5_arrays(episode_path: str | Path) -> dict:
             "state_qpos": np.array(f["observations/qpos"]),
             "state_eef_pose": np.array(f["observations/eef_pose"]),
             "actions": actions,
+            "language_instruction": read_episode_metadata(f).get("language_instruction", ""),
             "collect": _read_collect_labels(f, actions.shape[0]),
         }
 
@@ -253,6 +254,7 @@ def main(
     collect_label: str | None = None,
     *,
     config_path: str | Path | None = None,
+    recursive: bool = False,
 ):
     settings = load_config("conversion", config_path)
     tasks = load_config("tasks")
@@ -300,7 +302,11 @@ def main(
         repo_candidate_episodes = 0
 
         if os.path.exists(hdf5_source_path):
-            hdf5_files = sorted([f.as_posix() for f in Path(hdf5_source_path).glob("*.hdf5")])
+            source = Path(hdf5_source_path)
+            # 仅显式递归，避免意外混入其他实验条件或隔离段。
+            pattern = "**/*.hdf5" if recursive else "*.hdf5"
+            hdf5_files = sorted(f.as_posix() for f in source.glob(pattern)
+                                if f.is_file() and "errors" not in f.relative_to(source).parts)
         else:
             print(f"[Skip] Source folder not found: {hdf5_source_path}")
             continue
@@ -314,6 +320,8 @@ def main(
         for hdf5_file in tqdm(hdf5_files, total=len(hdf5_files), desc="Processing episodes"):
             try:
                 data = _load_hdf5_arrays(hdf5_file)
+                # 每个文件可有不同指令，操作者注释不参与训练。
+                instruction = data["language_instruction"] or instructions[repo_id]
                 _apply_zero_arm(data, zero_arm)
                 frame_ranges = find_collect_label_ranges(data["collect"], collect_label)
             except Exception as e:
@@ -339,7 +347,7 @@ def main(
                     )
 
                     for frame in frames:
-                        dataset.add_frame(frame, task=instructions[repo_id])
+                        dataset.add_frame(frame, task=instruction)
 
                     with suppress_stderr_on_success():
                         dataset.save_episode()
@@ -416,6 +424,7 @@ if __name__ == "__main__":
         default="",
         help="tgt path to save the converted dataset",
     )
+    parser.add_argument("--recursive", action="store_true", help="包含任务下的子目录，跳过 errors")
     parser.add_argument("--repo_ids", nargs="+", required=True, help="repo ids")
     parser.add_argument(
         "--save_repoid", type=str, default=None, help="save repoid, default as the first repo_id in the list"
@@ -460,4 +469,5 @@ if __name__ == "__main__":
         zero_arm=args.zero_arm,
         collect_label=args.collect_label,
         config_path=args.config,
+        recursive=args.recursive,
     )

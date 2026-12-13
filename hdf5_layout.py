@@ -4,6 +4,15 @@ ARM_SIDES = {"both": ("left", "right"), "left": ("left",), "right": ("right",)}
 ARM_WIDTH = 7
 
 
+def read_episode_metadata(root):
+    """旧文件缺少文本时返回空字典，不用当前任务配置冒充历史记录。"""
+    group = root.get("metadata")
+    if group is None:
+        return {}
+    return {key: group[key].asstr()[()] for key in ("task_name", "subdir", "language_instruction", "comment")
+            if key in group}
+
+
 def read_episode_side(root, qpos, action, eef_pose):
     side = root.attrs.get("arm_side")
     if isinstance(side, bytes):

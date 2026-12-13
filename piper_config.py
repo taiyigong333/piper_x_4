@@ -101,6 +101,20 @@ def _validate_value(action, value):
         raise ValueError(f"{action.dest} 应为 {', '.join(action.choices)} 之一")
 
 
+def episode_directory(args):
+    """让采集与回放按同一规则定位目录，子目录不能跳出任务目录。"""
+    base = Path(args.dataset_dir).expanduser().resolve()
+    for value in (args.task_name, args.subdir):
+        path = Path(value)
+        if path.is_absolute() or ".." in path.parts or "errors" in path.parts or "\x00" in value:
+            raise ValueError("任务名和子目录须为相对路径，不可含 .. 或保留目录 errors")
+    task = (base / args.task_name).resolve()
+    target = (task / args.subdir).resolve()
+    if not task.is_relative_to(base) or not target.is_relative_to(task):
+        raise ValueError("任务名或子目录越界")
+    return target
+
+
 def parse_workflow(parser, workflow, argv=None):
     parser.add_argument("--config", type=Path, help=f"覆盖默认 {workflow}.yaml 的配置文件")
     explicit = vars(parser.parse_args(argv))
@@ -115,6 +129,13 @@ def parse_workflow(parser, workflow, argv=None):
         profile = task.get(workflow, {})
         if not isinstance(profile, dict) or "task_name" in profile:
             raise ValueError(f"任务 {task_name} 的 {workflow} 配置应为 YAML 字典，任务名由任务键指定")
+        # 兼容已有 tasks.yaml 顶层 language_instruction，流程字段和显式命令行仍优先。
+        if workflow in ("collection", "replay") and "subdir" in task:
+            options["subdir"] = task["subdir"]
+        if workflow == "collection":
+            for field in ("language_instruction", "comment"):
+                if field in task:
+                    options[field] = task[field]
         options.update(profile)
         options.update(explicit)
         # 复用命令行声明检查 YAML，避免维护两套类型和选项列表。
@@ -127,6 +148,10 @@ def parse_workflow(parser, workflow, argv=None):
         missing = actions.keys() - options.keys()
         if missing:
             raise ValueError(f"{workflow} 缺少字段 {', '.join(sorted(missing))}")
+        if workflow in ("collection", "replay"):
+            episode_directory(Namespace(**options))
+        if workflow == "collection" and any("\x00" in options[k] for k in ("language_instruction", "comment")):
+            raise ValueError("描述与注释不能包含空字符")
         if options["frame_rate"] <= 0:
             raise ValueError("frame_rate 应大于零")
     except ValueError as exc:

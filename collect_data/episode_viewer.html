@@ -17,11 +17,14 @@ figure{min-width:0}figure img{display:block;max-height:42vh;border-radius:6px}fi
 #controls{margin-top:12px}#cards canvas{cursor:pointer}pre{margin:6px 0 0}
 @media(max-width:620px){main{padding:8px}section,article,nav{padding:10px}#slider{flex-basis:100%}}
 #raw{margin-top:12px}#raw summary{cursor:pointer}#streams{display:grid;gap:8px;margin-top:8px;font-variant-numeric:tabular-nums}
+#metadata{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;margin:0 0 14px}
+#metadata dt{color:#526877}#metadata dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <main><h1>Piper 示教回看</h1>
 <nav><label>任务 <select id="task"></select></label><label>录制段 <select id="ep"></select></label><button id="refresh">刷新列表</button></nav>
 <p role="status" id="status"></p><div id="detail" hidden>
 <section>
+<dl id="metadata"></dl>
 <div class="row"><span id="overview"></span><button id="scan">检查相邻 RGB 重复帧</button></div>
 <div id="scanResult" role="status"></div>
 <div id="diagnosis"></div>
@@ -64,6 +67,12 @@ const fraction=i=>stamp(i)/(stamp(info.frames-1)||1);
 const millis=n=>n==null?'—':n.toFixed(2)+' ms';
 let flags, repeated, breaks, same, invalid;
 function initializeTimeline(){
+  const meta=info.metadata||{},list=el('metadata');
+  list.replaceChildren();
+  for(const [key,label] of [['language_instruction','任务描述'],['comment','采集注释']]){
+    const value=key in meta?(meta[key]||'未填写'):'文件未记录';
+    list.append(element('dt',label),element('dd',value));
+  }
   const t=info.timing;
   breaks=new Set(t.gaps);same=new Set(t.unchanged);invalid=new Set(t.invalid);
   repeated=new Map();

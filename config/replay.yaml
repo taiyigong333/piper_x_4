@@ -1,6 +1,7 @@
 # 字段与 replay_data.py 的命令行选项同名。
 task_name: test
 dataset_dir: ""
+subdir: ""
 episode_idx: 0
 frame_rate: 30
 replay_mode: joint

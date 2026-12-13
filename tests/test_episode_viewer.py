@@ -19,6 +19,7 @@ class ViewerTest(unittest.TestCase):
 
     def test_legacy(self):
         info = describe(self.file)
+        self.assertEqual(info["metadata"], {})
         self.assertIsNone(info["timing"]["ms"])
         self.assertEqual(info["timing"]["unchanged"], [1, 2, 3])
         self.assertEqual(adjacent_duplicates(self.file), {"cam_high": [2]})

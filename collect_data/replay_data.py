@@ -14,10 +14,10 @@ from piper_msgs.msg import PosCmd
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
-    sys.path.append(PROJECT_ROOT)
+    sys.path.insert(0, PROJECT_ROOT)
 
 from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_side, resolved_actions, split_arm_values
-from piper_config import parse_workflow
+from piper_config import episode_directory, parse_workflow
 from ros_runtime import WallRate
 
 
@@ -54,7 +54,7 @@ def publish_eef_replay(publisher, eef_pose):
 
 
 def replay(node, args):
-    dataset_dir = os.path.join(args.dataset_dir, args.task_name)
+    dataset_dir = episode_directory(args)
     dataset_name = f"episode_{args.episode_idx}"
     actions, eef_poses, arm_side = load_hdf5(dataset_dir, dataset_name)
     if len(actions) == 0:
@@ -109,6 +109,7 @@ def main(args):
 def get_arguments(argv=None):
     parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
     parser.add_argument("--dataset_dir", type=str, help="Dataset directory.")
+    parser.add_argument("--subdir", type=str, help="任务下的相对路径，例如 dynamic_pick/slow")
     parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
     parser.add_argument("--episode_idx", type=int, help="Episode index.")
     parser.add_argument("--frame_rate", type=int, help="Replay rate in Hz.")
