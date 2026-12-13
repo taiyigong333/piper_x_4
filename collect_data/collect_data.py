@@ -108,19 +108,28 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
     status = status or {}
     labels = label_episode(args, observations, status, raw) if timed else {}
     errors = set()
+    pauses = set()
+    leader_issues = pauses if args.keep_leader_pauses and len(actions) else errors
+
     # 跨长缺口时没有可靠的下一帧动作，即使缺口后恢复了静止也不填。
-    for side, (_, waiting, verified) in labels.items():
+    for side, (_, waiting, verified, _) in labels.items():
         if any(state or code for _, state, code in status.get(side, [])):
             errors.add(f"follower_arm_{side}:status_fault")
         for i in np.flatnonzero(waiting):
             if i and not verified[i-1] and (observations[i]["timestamps"]["img_front"] -
                       observations[i-1]["timestamps"]["img_front"] > 1.5e9/args.frame_rate):
-                errors.add(f"leader_arm_{side}:gap_before_wait")
+                leader_issues.add(f"leader_arm_{side}:gap_before_wait")
     for i, obs in enumerate(observations):
         for name, reason in obs.get("errors", {}).items():
-            if any(name == f"leader_arm_{side}" and waiting[i] for side, (_, waiting, _) in labels.items()):
+            if any(name == f"leader_arm_{side}" and waiting[i] for side, (_, waiting, _, _) in labels.items()):
                 continue
-            errors.add(f"{name}:{reason}")
+            if name.startswith("leader_arm_") and reason in ("missing", "out_of_sync"):
+                leader_issues.add(f"{name}:{reason}")
+            else:
+                errors.add(f"{name}:{reason}")
+    # 并发故障仍完整记录原因，不能因允许主臂暂停而掩盖从臂错误。
+    if errors:
+        errors.update(pauses)
     errors = sorted(errors)
     if timed and len(observations) != len(actions) + 1:
         raise ValueError("下一帧动作需要额外一帧观测")
@@ -192,6 +201,8 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
                 root.attrs[f"requested_arm_hz_{side}"] = rate
         if timed:
             write_timing(root, args, observations, data_size, errors)
+            root.attrs["leader_pause_types"] = ",".join(sorted(pauses))
+            root.attrs["start_on_motion"] = args.start_on_motion
         obs = root.create_group("observations")
         leader_group = obs.create_group("leader")
         sources = {"qpos": "CAN broadcast target", "qvel": "target finite difference",
@@ -229,7 +240,11 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
             if raw:
                 write_raw(root, raw, ARM_SIDES[args.side])
             write_training(root, args, observations, labels, status)
-            for side, (_, wait, _) in labels.items():
+            incomplete = any((root[f"status/{side}/action_source"][:] == 0).any() for side in labels)
+            root.attrs["incomplete_actions"] = incomplete
+            if incomplete:
+                print("存在未补值的动作，训练请过滤 training_valid，禁止整段直接回放")
+            for side, (_, wait, _, _) in labels.items():
                 print(f"{side} 自动等待 {int(wait.sum())} 帧，训练动作补值 "
                       f"{int((root[f'status/{side}/action_source'][:] == 2).sum())} 行")
     print(f"\033[32m\nSaving: {time.time() - t0:.1f} secs. %s \033[0m\n" % dataset_path)
@@ -278,6 +293,8 @@ def get_arguments(argv=None):
     parser.add_argument("--task_name", type=str, help="Task name and optional profile key in tasks.yaml.")
     parser.add_argument("--episode_idx", type=int, help="Starting episode index. Use 0 for automatic numbering.")
     parser.add_argument("--frame_rate", type=int, help="Collection rate in Hz.")
+    parser.add_argument("--start_on_motion", action=argparse.BooleanOptionalAction, help="主臂目标变化后开始记录")
+    parser.add_argument("--keep_leader_pauses", action=argparse.BooleanOptionalAction, help="主臂暂停保留整段，未确认动作不补")
     parser.add_argument("--stop_on_idle", action=argparse.BooleanOptionalAction, help="静止后进入保存提示")
     parser.add_argument("--idle_seconds", type=float, help="静止持续秒数")
     parser.add_argument("--idle_threshold", type=float, help="静止容差，关节 rad、夹爪 m")
@@ -285,6 +302,10 @@ def get_arguments(argv=None):
     parser.add_argument("--camera_diagnostics", action=argparse.BooleanOptionalAction,
                         help="记录相机组帧和去重前的 ROS header 时间戳")
     parser.add_argument("--record_raw", action=argparse.BooleanOptionalAction, help="保留组帧前的机械臂话题")
+    parser.add_argument("--settle_min_ms", type=float, help="分析主臂停发的最短时长 ms")
+    parser.add_argument("--settle_window_ms", type=float, help="从臂停稳核验窗口 ms")
+    parser.add_argument("--settle_target_deg", type=float, help="各轴距最后广播目标的容差 °")
+    parser.add_argument("--settle_range_deg", type=float, help="各轴停稳峰峰值上限 °")
     parser.add_argument("--wait_seconds", type=float, help="缺报期间判定持续静止的最短秒数")
     parser.add_argument("--status_timeout_ms", type=float, help="从臂状态允许的最大年龄，毫秒")
     for side in ("left", "right"):
@@ -322,6 +343,9 @@ def get_arguments(argv=None):
     parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
     args = parse_workflow(parser, "collection", argv)
     validate_devices(parser, args)
+    if not (0 < args.settle_window_ms <= args.settle_min_ms and
+            0 < args.settle_range_deg <= args.settle_target_deg):
+        parser.error("收尾窗口及角度应为正，窗口不超过停发时长，静止范围不超过目标容差")
     if min(args.wait_seconds, args.status_timeout_ms) <= 0:
         parser.error("等待时长和状态时限必须为正")
     if args.idle_seconds <= 0 or args.idle_threshold < 0 or args.sync_tolerance_ms <= 0:
@@ -388,7 +412,7 @@ def main():
         print("\033[32m   Continuous Data Collection Started   \033[0m")
         print("\033[32m========================================\033[0m")
         print("\033[33mControls:\033[0m")
-        print("  - Press ENTER to start recording")
+        print("  - 回车准备，等待主臂运动" if args.start_on_motion else "  - 回车开始录制")
         print("  - Press SPACE to stop current recording")
         print("  - Then press 's' to SAVE or 'q' to DISCARD")
         print("  - Press Ctrl+C to exit the program")

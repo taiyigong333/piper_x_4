@@ -29,6 +29,20 @@ class CollectionSyncTest(unittest.TestCase):
         msg.header.stamp.nanosec = ns
         self.op._make_queue_callback(queue)(msg)
 
+    def test_idle_leader_does_not_restart_wait_for_backlog(self):
+        from unittest.mock import patch
+        self.op.args.frame_rate = 60
+        with patch("ros_operator.time.monotonic", return_value=1.0):
+            for i in range(8):
+                for stream in ("img_front", "img_right"):
+                    self.send(stream, 1, i * 16_666_667)
+            self.assertFalse(self.op.get_collection_frame()[0])
+        with patch("ros_operator.time.monotonic", return_value=1.021):
+            for i in range(8):
+                self.assertTrue(self.op.get_collection_frame()[0])
+                self.assertEqual(self.op.last_collection_ns["img_front"], 10**9 + i*16_666_667)
+                self.assertEqual(self.op.collection_errors, {"leader_arm_right": "missing"})
+
     def test_late_wrist_wakes_consumer(self):
         self.send("img_front", 1)
         self.send("leader_arm_right", 1)

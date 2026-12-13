@@ -17,7 +17,7 @@ from ros_operator import RosOperator, COLLECTION_STREAMS, Image, PosCmd
 class DynamicRecordingTest(unittest.TestCase):
     def setUp(self):
         op = self.op = RosOperator.__new__(RosOperator)
-        op.args = get_arguments(["--task_name", "demo_right"])
+        op.args = get_arguments(["--task_name", "demo_right", "--no-start_on_motion", "--no-keep_leader_pauses"])
         op.mode = "collection"
         op.collection_ready = threading.Condition()
         op.collection_sides = ("right",)
@@ -68,6 +68,8 @@ class DynamicRecordingTest(unittest.TestCase):
             self.assertEqual(device_settings(args)[0], dict.fromkeys(("front", "right"), f"640x480x{hz}"))
             self.assertEqual(args.frame_rate, hz)
             self.assertTrue(args.start_devices)
+            self.assertTrue(args.start_on_motion)
+            args.start_on_motion = False
             self.op.args = args
             self.op.reset()
             # 注入重复输入，图像模拟器输出全黑，验证两种重复能分别识别。
@@ -98,6 +100,7 @@ class DynamicRecordingTest(unittest.TestCase):
             np.testing.assert_array_equal(f["timestamps/next_frame_dt"][:], [33_333_333, 66_666_668])
 
     def test_dropout_and_recovery(self):
+        self.op.args.keep_leader_pauses = True
         self.send(10**9)
         self.send(1033000000, ["leader_arm_right", "follower_arm_right_pose"])
         self.send(1066000000, value=.1)
@@ -126,7 +129,7 @@ class DynamicRecordingTest(unittest.TestCase):
             self.assertEqual(f["timestamps/action_right"][0], -1)
 
     def test_opt_in_idle(self):
-        self.op.args = get_arguments(["--task_name", "demo_right", "--stop_on_idle", "--idle_seconds", ".03"])
+        self.op.args = get_arguments(["--task_name", "demo_right", "--no-start_on_motion", "--stop_on_idle", "--idle_seconds", ".03"])
         self.send(10**9)
         self.send(1033000000)
         self.record([None, None, None])
@@ -178,7 +181,64 @@ class DynamicRecordingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_hdf5(str(Path(saved).parent), "episode_0")
 
+    def test_motion_gate_and_partial_pause(self):
+        self.op.args = get_arguments(["--config", "config/camera_test/60hz.yaml"])
+        self.op.reset(start_ns=10**9)
+        self.send(10**9, ["leader_arm_right"])
+        self.send(1010000000, value=.1)
+        self.send(1020000000, value=.1001)
+        self.assertTrue(self.op.armed)
+        self.assertFalse(any(self.op.raw_streams.values()))
+        self.send(1030000000, [k for k in self.op.collection_streams if k != "leader_arm_right"], .12)
+        self.assertFalse(self.op.armed)
+        self.send(1025000000, value=.1)
+        for i in range(4):
+            t = 1031000000 + i*16_666_667
+            self.send(t, ["leader_arm_right"] if i < 2 else [], .12+i*.01)
+            self.op.status_samples["right"].append((t,0,0))
+        saved = self.record([None]*4+[" "])
+        self.assertEqual(saved, self.path)
+        with h5py.File(saved+".hdf5") as f:
+            self.assertFalse(f.attrs["quarantined"])
+            self.assertTrue(f.attrs["incomplete_actions"])
+            self.assertEqual(f["timestamps/img_front"][0], 1031000000)
+            self.assertEqual(f["raw/right/leader/timestamps_ns"][0], 1030000000)
+            self.assertEqual(f["raw/cameras/img_front/timestamps_ns"][0], 1031000000)
+            self.assertFalse(f["status/right/training_valid"][0])
+            self.assertTrue(f["status/right/training_valid"][1])
+            self.assertEqual(f["timestamps/action_right"][1], 1031000000 + 2*16_666_667)
+            self.assertTrue(np.isnan(f["action_train"][0]).all())
+        with self.assertRaises(ValueError):
+            load_hdf5(str(Path(saved).parent), Path(saved).name)
+
+    def test_settling_with_blocked_gripper(self):
+        self.op.args.keep_leader_pauses = True
+        # 主臂停发后前 60 ms 仍在跟随，末段稳定，夹爪与目标相差 20 mm。
+        for i in range(33):
+            t = 10**9 + i*5_000_000
+            skip = ["leader_arm_right"]
+            if i%8:
+                skip += ["img_front", "img_right"]
+            if not i:
+                self.send(t, [name for name in self.op.collection_streams if name != "leader_arm_right"], .1)
+            self.send(t, skip, .1 + max(0, 12-i)*.003)
+            self.op.raw_streams["follower_arm_right"][-1].position[6] = .08
+            self.op.status_samples["right"].append((t, 0, 0))
+        saved = self.record([None]*5+[" "])
+        with h5py.File(saved+".hdf5") as f:
+            status = f["status/right"]
+            self.assertTrue(status["is_settling"][1])
+            self.assertFalse(status["is_waiting"][1])
+            self.assertTrue(status["settled_at_target"][2])
+            self.assertAlmostEqual(status["settle_grip_error_mm"][2], 20)
+            self.assertTrue(np.isnan(f["action_train"][0]).all())
+            self.assertEqual(status["action_source"][1], 2)
+            self.assertAlmostEqual(f["action_train"][1,6], .08, places=6)
+        with self.assertRaises(ValueError):
+            load_hdf5(str(Path(saved).parent), Path(saved).name)
+
     def test_motion_or_fault_never_filled(self):
+        self.op.args.keep_leader_pauses = True
         self.op.args.wait_seconds = .05
         for i in range(6):
             stamp = 10**9 + i*33_000_000

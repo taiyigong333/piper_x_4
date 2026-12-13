@@ -29,6 +29,8 @@ demo_left:
 
 demo_right:
   collection:
+    start_on_motion: true
+    keep_leader_pauses: true
     dataset_dir: datasets
     side: right
     restore_before_recording: false
@@ -47,6 +49,8 @@ demo:
 rotating_red_square:
   language_instruction: "grasp the rotating red square"
   collection:
+    start_on_motion: true
+    keep_leader_pauses: true
     dataset_dir: datasets
     side: right
     restore_before_recording: false

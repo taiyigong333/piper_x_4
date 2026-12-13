@@ -1,6 +1,7 @@
 """组帧前的独立 ROS 序列，以及不修改原始目标的等待标注。"""
 import numpy as np
 
+from follower_settling import settling_evidence
 from collection_timing import arm_error, stamp_ns
 from hdf5_layout import ARM_SIDES, ARM_WIDTH
 
@@ -121,7 +122,17 @@ def label_episode(args, observations, status, raw):
         healthy = healthy_status(status.get(side, []), front, args.status_timeout_ms * 1e6)
         verified = verified_gaps(args, observations, raw, side, index*ARM_WIDTH, status.get(side, []))
         wait = classify_wait(args, observations, side, index*ARM_WIDTH, healthy, verified)
-        labels[side] = (healthy, wait, verified)
+        moving, settled, grip_mm = settling_evidence(args, raw, side, front, status.get(side, []))
+        # 消息恢复时，队列中未来目标不能当作本帧动作。只用已结束区间的独立反馈证据。
+        leader = f"leader_arm_{side}"
+        eligible = healthy & np.array([
+            o["errors"].get(leader) in ("missing", "out_of_sync")
+            and f"follower_arm_{side}" not in o["errors"]
+            and f"follower_arm_{side}_pose" not in o["errors"] for o in observations])
+        moving &= eligible
+        settled &= eligible
+        wait = (wait | settled) & ~moving
+        labels[side] = (healthy, wait, verified, (moving, settled, grip_mm))
     return labels
 
 
@@ -132,13 +143,19 @@ def write_training(root, args, observations, labels, status):
     size = len(training)
     continuous = root["valid/continuous"][:]
     group = root.create_group("status")
+    for field in ("settle_min_ms", "settle_window_ms", "settle_target_deg", "settle_range_deg"):
+        group.attrs[field] = getattr(args, field)
     group.attrs["wait_seconds"] = args.wait_seconds
     group.attrs["idle_threshold"] = args.idle_threshold
     group.attrs["status_timeout_ms"] = args.status_timeout_ms
-    for index, (side, (healthy, waiting, verified)) in enumerate(labels.items()):
+    for index, (side, (healthy, waiting, verified, evidence)) in enumerate(labels.items()):
         offset = index * ARM_WIDTH
         block = slice(offset, offset+ARM_WIDTH)
         sg = group.create_group(side)
+        moving, settled, grip_mm = evidence
+        sg["is_settling"] = moving[:size]
+        sg["settled_at_target"] = settled[:size]
+        sg["settle_grip_error_mm"] = grip_mm[:size]
         sg["is_waiting"] = waiting[:size]
         sg["next_is_waiting"] = np.append(waiting[1:], False)[:size]
         sg["feedback_ok"] = healthy[:size]

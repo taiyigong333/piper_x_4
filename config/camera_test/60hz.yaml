@@ -6,6 +6,8 @@ side: right
 restore_before_recording: false
 fix_zero: none
 stop_on_idle: false
+start_on_motion: true
+keep_leader_pauses: true
 record_raw: true
 camera_diagnostics: true
 use_depth_image: false

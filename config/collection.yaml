@@ -39,6 +39,9 @@ zero_arm_settle_time: 5.0
 
 # 动态场景默认保留静止等待。阈值分别按关节 rad 和夹爪 m 比较。
 stop_on_idle: false
+# 右臂任务在 tasks.yaml 中启用。其余任务保留原有策略。
+start_on_motion: false
+keep_leader_pauses: false
 idle_seconds: 3.0
 idle_threshold: 0.001
 # 各路消息相对固定相机的最大绝对偏差。
@@ -49,6 +52,11 @@ record_raw: true
 # 仅在诊断相机时记录过滤前的输入时间序列。
 camera_diagnostics: false
 wait_seconds: 0.3
+# 高频反馈确认收尾，六轴误差和静止峰峰值分开判断。
+settle_min_ms: 100.0
+settle_window_ms: 50.0
+settle_target_deg: 1.5
+settle_range_deg: 0.1
 status_timeout_ms: 100.0
 follower_arm_left_status_topic: /follower/arm_status_left
 follower_arm_right_status_topic: /follower/arm_status_right

@@ -38,6 +38,7 @@ COLLECTION_STREAMS = (
 
 class RosOperator:
     queue_size_limit = 2000
+    image_queue_limit = 8
     default_leader_move_duration = 3.0
     default_leader_move_rate_hz = 10
     teach_publish_repeats = 3
@@ -108,17 +109,20 @@ class RosOperator:
     def _init_queues(self):
         self.recording = False
         self.episode_start_ns = None
+        self.motion_anchors = {}
+        self.armed = False
         self.raw_streams = {}
         self.status_samples = {}
         self.stamp_errors = {}
         self.last_received_ns = {}
-        self.pending_front = None
+        # 与固定相机缓存等长。单调钟只用于等待预算，不替换 ROS 采样时间。
+        self.front_arrivals = deque(maxlen=self.image_queue_limit)
         self.last_collection_ns = None
         for attr_name in self._queue_attribute_names():
             limit = self.queue_size_limit
             if self.mode == "collection" and "image" in attr_name:
                 # 组帧只需要近期图像，缺一路输入时也要限制其余相机占用的内存。
-                limit = 8
+                limit = self.image_queue_limit
             setattr(self, attr_name, deque(maxlen=limit))
 
     def init(self):
@@ -136,6 +140,7 @@ class RosOperator:
                     for name in self.collection_streams:
                         if name.startswith("img_"):
                             self.raw_streams[name] = []
+                self.armed = getattr(self.args, "start_on_motion", False)
                 self.recording = True
         else:
             self._init_queues()
@@ -152,6 +157,20 @@ class RosOperator:
                     # 回车时仍有在途的曝光帧。按源时间排除录制起点之前的样本。
                     if self.episode_start_ns is not None and ns < self.episode_start_ns:
                         return
+                    # 准备阶段只观察有效主臂广播。相机、状态、高频流均不记录起动前的数据。
+                    if self.armed:
+                        if not stream or not stream.startswith("leader_arm_") or ns <= 0 or arm_error(stream, data):
+                            return
+                        pos = np.asarray(data.position)
+                        anchor, last = self.motion_anchors.get(stream, (pos.copy(), 0))
+                        if ns <= last:
+                            return
+                        self.motion_anchors[stream] = (anchor, ns)
+                        if np.max(np.abs(pos-anchor)) <= self.args.idle_threshold:
+                            return
+                        self.episode_start_ns = ns
+                        self.armed = False
+                        print(f"检测到主臂运动，开始采集 {ns} ns", flush=True)
                     # 在去重前只留时间戳，避免缓存第二份图像。
                     diagnostic = stream in self.raw_streams and stream.startswith("img_")
                     if self.recording and diagnostic:
@@ -166,6 +185,8 @@ class RosOperator:
                     # 在最近邻匹配丢弃多余关节样本前独立保留每个新时间戳。
                     if self.recording and stream in self.raw_streams and not diagnostic:
                         self.raw_streams[stream].append(data)
+                    if stream == "img_front":
+                        self.front_arrivals.append((ns, time.monotonic()))
                     getattr(self, attr_name).append(data)
                     self.collection_ready.notify()
             else:
@@ -176,7 +197,7 @@ class RosOperator:
     def _status_callback(self, side):
         def append(msg):
             with self.collection_ready:
-                if self.recording:
+                if self.recording and not self.armed:
                     self.status_samples[side].append(
                         (self.node.get_clock().now().nanoseconds, msg.arm_status, msg.err_code))
         return append
@@ -331,9 +352,9 @@ class RosOperator:
                 wait = deadline - now
                 if front:
                     target = stamp_ns(front[0])
-                    if self.pending_front != target:
-                        self.pending_front = target
-                        self.arm_deadline = now + tolerance / 1e9
+                    # 从入队开始计时，主臂停发时多帧可并行等待，避免 60 Hz 下逐帧累加 20 ms。
+                    arrival = next((at for ns, at in self.front_arrivals if ns == target), now)
+                    arm_deadline = arrival + tolerance / 1e9
                     # 相机缺帧时不拼接旧图。若下一张已经太晚，直接推进基准。
                     candidates = {name: nearest(q, target) for name, q in streams.items()}
                     offsets = {k: stamp_ns(v) - target for k, v in candidates.items() if v is not None}
@@ -343,13 +364,17 @@ class RosOperator:
                         continue
                     images_ready = all(k in offsets and abs(offsets[k]) <= tolerance for k in cameras)
                     caught_up = all(q and stamp_ns(q[-1]) >= target for q in streams.values())
-                    if images_ready and (caught_up or now >= self.arm_deadline):
+                    if images_ready and (caught_up or now >= arm_deadline):
                         messages, errors, stamps = {}, {}, {}
                         for name, queue in streams.items():
                             msg = candidates[name]
                             if name not in cameras:
                                 error = arm_error(name, msg)
-                                if msg is not None and abs(offsets[name]) > tolerance:
+                                # 主臂恢复广播时不能把下一周期的目标提前消耗在暂停帧。
+                                future_limit = tolerance
+                                if name.startswith("leader_arm_"):
+                                    future_limit = min(tolerance, 500_000_000 / self.args.frame_rate)
+                                if msg is not None and not -tolerance <= offsets[name] <= future_limit:
                                     error = "out_of_sync"
                                 if error:
                                     attr = self.collection_streams[name][0]
@@ -361,10 +386,10 @@ class RosOperator:
                             stamps[name] = stamp_ns(msg)
                         self.last_collection_ns = stamps
                         self.collection_errors = errors
-                        self.future_streams = {k for k in errors if offsets.get(k, 0) > tolerance}
+                        self.future_streams = {k for k in errors if offsets.get(k, 0) > 0}
                         break
                     if images_ready:
-                        wait = min(wait, self.arm_deadline - now)
+                        wait = min(wait, arm_deadline - now)
                 if wait <= 0:
                     return False, self._format_sync_failure(streams, stamp_ns(front[0]) * 1e-9 if front else None)
                 self.collection_ready.wait(wait)
@@ -625,7 +650,7 @@ class RosOperator:
         last_warning = None
         last_frame_time = last_sync_report = time.monotonic()
 
-        print("\n\033[36m=== Recording started ===\033[0m")
+        print("已准备，等待主臂目标变化，空格可结束" if self.armed else "开始录制")
         print("\033[33mPress SPACE to stop recording, then 's' to save or 'q' to discard\033[0m\n")
 
         while rclpy.ok():
@@ -633,6 +658,7 @@ class RosOperator:
             if key == " " or auto_stop:
                 with self.collection_ready:
                     self.recording = False
+                    self.armed = False
                 print("停止原因：静止计时达到阈值" if auto_stop else "停止原因：收到空格")
                 print(
                     "\n\033[33m\nRecording paused. Press 's' to SAVE or 'q' to DISCARD: \033[0m",
@@ -649,6 +675,9 @@ class RosOperator:
             success, result = self.get_collection_frame(timeout=min(rate.period, 0.1))
             if not success:
                 now = time.monotonic()
+                if self.armed:
+                    last_frame_time = now
+                    continue
                 if now - max(last_frame_time, last_sync_report) >= 1:
                     print(f"连续 {now - last_frame_time:.1f}s 未组帧：{result}")
                     for name, (queue, _) in self.collection_streams.items():
@@ -687,7 +716,11 @@ class RosOperator:
             observation["errors"] = self.collection_errors
             observation["future_streams"] = self.future_streams
             if self.collection_errors != last_warning:
-                if self.collection_errors:
+                if self.collection_errors and all(
+                        name.startswith("leader_arm_") and reason in ("missing", "out_of_sync")
+                        for name, reason in self.collection_errors.items()):
+                    print(f"第 {count} 帧主臂暂无同步目标，继续录制，保存时核验等待状态", flush=True)
+                elif self.collection_errors:
                     print(f"第 {count} 帧缺报或异常 {self.collection_errors}，继续录制，保存时判定等待或隔离", flush=True)
                 elif last_warning:
                     print(f"第 {count} 帧恢复同步")

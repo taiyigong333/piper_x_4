@@ -1,10 +1,16 @@
 # piperx 项目交接
 
+[数据采集规则与判定逻辑](docs/数据采集规则与判定逻辑.md) · 人工审阅、时间轴、动作来源和维护检查清单
+
 文档更新于 2026-12-13，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/使用说明.md)，能力、接口和数据格式见 [功能说明](docs/功能与数据格式.md)。
+
+## 2026-12-13 右臂起录和暂停
+
+demo_right、旋转红方块和双相机测试默认回车准备、主臂首次目标变化后记录，静态测试加 `--no-start_on_motion`。暂停未核验动作保留 NaN，正常目录也必须检查 training_valid。见[采集参数](docs/数据采集.md#自动等待和高频记录)。ros_operator 从图像入队计时并限制未来主臂目标匹配，follower_settling 核验高频收尾，episode_signals 标记等待与训练动作。复测重点是 60 Hz 停发时的相机缺口、恢复首帧和夹爪稳定偏差。旧文件不回写。
 
 ## 2026-12-13 双相机测试
 
-[测试步骤](docs/数据采集.md#双相机帧率测试)。config/camera_test/ 下两组配置开启 camera_diagnostics，在 ros_operator 收到相机消息时保留去重前 header，episode_signals 写入 raw/cameras。正式默认关闭。用 collect_data/check_camera_test.py 对比输入与保存序列。D435I、D405 枚举均支持两档，模拟链路已验证，实际双流表现待现场录制确认。
+[测试步骤](docs/数据采集.md#双相机帧率测试)。config/camera_test/ 下两组配置开启 camera_diagnostics，在 ros_operator 收到相机消息时保留去重前 header，episode_signals 写入 raw/cameras。正式默认关闭。用 collect_data/check_camera_test.py 对比输入与保存序列。D435I、D405 枚举均支持两档，模拟链路已验证，旧版 7 条实测见[分析记录](docs/相机与主臂停发实测.md)，修复后待真机复测。
 
 ## 2026-12-13 旋转红方块
 

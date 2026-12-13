@@ -98,6 +98,8 @@ function diagnostics(i){
   if(repeated.has(i))messages.push(repeated.get(i).join('、')+' 与上一帧像素完全相同');
   const note=el('diagnosis');
   note.classList.toggle('warn',messages.length>0||t.quarantined);
+  if(t.settling?.[i])messages.push(t.settling[i].map(side=>sides[side]+'臂收尾中，当前目标缺失').join('、'));
+  if(t.settled?.[i])messages.push(t.settled[i].map(side=>sides[side]+'臂已在最后目标附近停稳').join('、'));
   if(t.waiting?.[i])messages.push(t.waiting[i].map(side=>sides[side]+'臂自动等待').join('、'));
   if(t.filled?.[i])messages.push(t.filled[i].map(side=>sides[side]+'臂原始动作缺失，使用下一帧从臂位置').join('、'));
   if(same.has(i))messages.push('动作数值与上一帧相同');

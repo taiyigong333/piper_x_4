@@ -58,7 +58,7 @@ def timeline(file):
     if "timestamps/img_front" not in file:
         return result
     if "action_train" in file:
-        result.update(waiting={}, filled={}, verified={}, training_ms={})
+        result.update(settling={}, settled={}, waiting={}, filled={}, verified={}, training_ms={})
     for side in ("left", "right"):
         group = file.get(f"status/{side}")
         if group is None or "filled" not in result:
@@ -67,6 +67,10 @@ def timeline(file):
         result["training_ms"][side] = np.where(ns >= 0, (ns-file["timestamps/img_front"][:])/1e6, None).tolist()
         for i in np.flatnonzero(group["verified_static_gap"][:]):
             result["verified"].setdefault(int(i), []).append(side)
+        for field, key in (("is_settling", "settling"), ("settled_at_target", "settled")):
+            if field in group:
+                for i in np.flatnonzero(group[field][:]):
+                    result[key].setdefault(int(i), []).append(side)
         for i in np.flatnonzero(group["is_waiting"][:]):
             result["waiting"].setdefault(int(i), []).append(side)
         for i in np.flatnonzero(group["action_source"][:] == 2):
