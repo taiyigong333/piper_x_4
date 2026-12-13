@@ -7,6 +7,10 @@ from hdf5_layout import ARM_SIDES, ARM_WIDTH
 
 def write_raw(root, raw, sides):
     """每个话题独立计时，不补点，不按视频帧数截断。"""
+    for name, stamps in raw.items():
+        if name.startswith("img_"):
+            ds = root.create_dataset(f"raw/cameras/{name}/timestamps_ns", data=stamps, dtype="i8")
+            ds.attrs["source"] = "ROS header before deduplication and alignment"
     for side in sides:
         for name, role in ((f"leader_arm_{side}", "leader"),
                            (f"follower_arm_{side}", "follower"),

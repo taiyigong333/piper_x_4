@@ -132,6 +132,10 @@ class RosOperator:
                 self.status_samples = {side: [] for side in getattr(self, "collection_sides", ())}
                 if getattr(self.args, "record_raw", False):
                     self.raw_streams = {name: [] for name in self.collection_streams if not name.startswith("img_")}
+                if getattr(self.args, "camera_diagnostics", False):
+                    for name in self.collection_streams:
+                        if name.startswith("img_"):
+                            self.raw_streams[name] = []
                 self.recording = True
         else:
             self._init_queues()
@@ -148,6 +152,10 @@ class RosOperator:
                     # 回车时仍有在途的曝光帧。按源时间排除录制起点之前的样本。
                     if self.episode_start_ns is not None and ns < self.episode_start_ns:
                         return
+                    # 在去重前只留时间戳，避免缓存第二份图像。
+                    diagnostic = stream in self.raw_streams and stream.startswith("img_")
+                    if self.recording and diagnostic:
+                        self.raw_streams[stream].append(ns)
                     if ns <= self.last_received_ns.get(attr_name, 0):
                         if attr_name not in self.stamp_errors:
                             print(f"时间戳无效、重复或倒退，丢弃 {attr_name} {ns}")
@@ -156,7 +164,7 @@ class RosOperator:
                     self.stamp_errors.pop(attr_name, None)
                     self.last_received_ns[attr_name] = ns
                     # 在最近邻匹配丢弃多余关节样本前独立保留每个新时间戳。
-                    if self.recording and stream in self.raw_streams:
+                    if self.recording and stream in self.raw_streams and not diagnostic:
                         self.raw_streams[stream].append(data)
                     getattr(self, attr_name).append(data)
                     self.collection_ready.notify()

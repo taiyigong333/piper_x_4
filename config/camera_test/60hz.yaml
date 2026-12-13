@@ -1,0 +1,16 @@
+task_name: camera_test
+dataset_dir: datasets
+subdir: "640x480/60hz"
+comment: "固定和右腕彩色相机 640x480 输入及组帧 60 Hz"
+side: right
+restore_before_recording: false
+fix_zero: none
+stop_on_idle: false
+record_raw: true
+camera_diagnostics: true
+use_depth_image: false
+start_devices: true
+resolution: "640x480"
+camera_fps: 60
+frame_rate: 60
+sync_tolerance_ms: 20.0

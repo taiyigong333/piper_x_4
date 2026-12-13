@@ -46,6 +46,8 @@ sync_tolerance_ms: 20.0
 
 # 追加记录组帧前的独立话题。只在录制期间缓存，不改变同步频率。
 record_raw: true
+# 仅在诊断相机时记录过滤前的输入时间序列。
+camera_diagnostics: false
 wait_seconds: 0.3
 status_timeout_ms: 100.0
 follower_arm_left_status_topic: /follower/arm_status_left

@@ -282,6 +282,8 @@ def get_arguments(argv=None):
     parser.add_argument("--idle_seconds", type=float, help="静止持续秒数")
     parser.add_argument("--idle_threshold", type=float, help="静止容差，关节 rad、夹爪 m")
     parser.add_argument("--sync_tolerance_ms", type=float, help="各路相对固定相机最大偏差毫秒")
+    parser.add_argument("--camera_diagnostics", action=argparse.BooleanOptionalAction,
+                        help="记录相机组帧和去重前的 ROS header 时间戳")
     parser.add_argument("--record_raw", action=argparse.BooleanOptionalAction, help="保留组帧前的机械臂话题")
     parser.add_argument("--wait_seconds", type=float, help="缺报期间判定持续静止的最短秒数")
     parser.add_argument("--status_timeout_ms", type=float, help="从臂状态允许的最大年龄，毫秒")

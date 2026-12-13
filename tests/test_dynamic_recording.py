@@ -56,6 +56,32 @@ class DynamicRecordingTest(unittest.TestCase):
         return save_data(self.op.args, steps, actions, self.path,
                          raw=self.op.raw_streams, status=self.op.status_samples)
 
+    def test_camera_diagnostics(self):
+        import contextlib
+        import io
+        from collect_data.check_camera_test import inspect
+        from collection_devices import device_settings
+
+        self.assertFalse(self.op.args.camera_diagnostics)
+        for hz in (30, 60):
+            args = get_arguments(["--config", f"config/camera_test/{hz}hz.yaml"])
+            self.assertEqual(device_settings(args)[0], dict.fromkeys(("front", "right"), f"640x480x{hz}"))
+            self.assertEqual(args.frame_rate, hz)
+            self.assertTrue(args.start_devices)
+            self.op.args = args
+            self.op.reset()
+            # 注入重复输入，图像模拟器输出全黑，验证两种重复能分别识别。
+            for i in (0, 0, 1, 2):
+                self.send(10**9 + round(i*1e9/hz), value=.1)
+            saved = self.record([None, None, None, " "])
+            output = io.StringIO()
+            with h5py.File(saved + ".hdf5") as f, contextlib.redirect_stdout(output):
+                self.assertEqual(len(f["raw/cameras/img_front/timestamps_ns"]), 4)
+                self.assertEqual(len(f["timestamps/img_front"]), 2)
+                inspect(f)
+            self.assertEqual(output.getvalue().count("重复时间 1"), 2)
+            self.assertEqual(output.getvalue().count("像素完全重复 1"), 2)
+
     def test_static_zero_and_next_action(self):
         t = 1797086287000000123
         for delta in (0, 33_333_333, 100_000_001):

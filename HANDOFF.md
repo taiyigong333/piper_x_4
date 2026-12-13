@@ -2,6 +2,10 @@
 
 文档更新于 2026-12-13，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/使用说明.md)，能力、接口和数据格式见 [功能说明](docs/功能与数据格式.md)。
 
+## 2026-12-13 双相机测试
+
+[测试步骤](docs/数据采集.md#双相机帧率测试)。config/camera_test/ 下两组配置开启 camera_diagnostics，在 ros_operator 收到相机消息时保留去重前 header，episode_signals 写入 raw/cameras。正式默认关闭。用 collect_data/check_camera_test.py 对比输入与保存序列。D435I、D405 枚举均支持两档，模拟链路已验证，实际双流表现待现场录制确认。
+
 ## 2026-12-13 旋转红方块
 
 右臂六组条件共用 rotating_red_square 任务，固定训练指令见 config/tasks.yaml。用 config/rotating_red_square/ 下的 YAML 区分 cw、ccw 和 slow、medium、fast，subdir 保留方向和档位，comment 另含设定角速度。低、中、高速分别为 10、20、30°/s，理论每圈 36、18、12 秒。历史文件不回填。见[六组启动命令](docs/数据采集.md#旋转红方块六组采集)。没有转盘控制逻辑。
