@@ -20,6 +20,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from collection_logs import collection_session
 from collection_devices import device_settings, recording_devices, validate_devices
 from episode_signals import label_episode, write_raw, write_training
 from hdf5_layout import ARM_SIDES, ARM_WIDTH
@@ -384,6 +385,12 @@ def main():
     dataset_dir = episode_directory(args)
 
     dataset_dir.mkdir(parents=True, exist_ok=True)
+    with collection_session(dataset_dir) as logs:
+        logs.record("collector", f"实际参数 {vars(args)}")
+        run_collection(args, dataset_dir, logs)
+
+
+def run_collection(args, dataset_dir, logs):
     print(f"保存目录 {dataset_dir}\n任务描述 {args.language_instruction or '（未设置）'}"
           f"\n采集注释 {args.comment or '（未设置）'}", flush=True)
 
@@ -402,63 +409,53 @@ def main():
     ros_operator = None
     try:
         ros_operator = RosOperator(args, mode="collection")
-        devices.enter_context(recording_devices(args, ros_operator.node))
+        devices.enter_context(recording_devices(args, ros_operator.node, logs))
         for name in ros_operator.collection_streams:
             if name.startswith("img_"):
                 print(f"相机订阅 {name} -> {getattr(args, name + '_topic')}", flush=True)
         configure_zero_mode(args, ros_operator.node)
         keyboard_handler.setup()
-        print("\n\033[32m========================================\033[0m")
-        print("\033[32m   Continuous Data Collection Started   \033[0m")
-        print("\033[32m========================================\033[0m")
-        print("\033[33mControls:\033[0m")
-        print("  - 回车准备，等待主臂运动" if args.start_on_motion else "  - 回车开始录制")
-        print("  - Press SPACE to stop current recording")
-        print("  - Then press 's' to SAVE or 'q' to DISCARD")
-        print("  - Press Ctrl+C to exit the program")
-        print("\033[32m========================================\033[0m\n")
-
+        print("回车准备 · 空格结束 · s 保存 · q 丢弃 · Ctrl+C 退出")
         while rclpy.ok():
-            print(f"\n\033[36m>>> Episode {current_episode_idx} [{args.side}] ready <<<\033[0m")
-            print("\033[33mPress ENTER to start recording...\033[0m", end="", flush=True)
-
+            print(f"\n[{args.side}] episode_{current_episode_idx} · 按回车准备", flush=True)
             # Wait for Enter key to start
             keyboard_handler.wait_for_key(["\n", "\r"])
             print()
 
-            # Clear the data queues before starting new episode
-            ros_operator.reset(start_ns=ros_operator.node.get_clock().now().nanoseconds)
+            with logs.episode(current_episode_idx):
+                # Clear the data queues before starting new episode
+                ros_operator.reset(start_ns=ros_operator.node.get_clock().now().nanoseconds)
 
-            # Collect data until space is pressed
-            timesteps, actions, choice = ros_operator.process(keyboard_handler)
+                # Collect data until space is pressed
+                timesteps, actions, choice = ros_operator.process(keyboard_handler)
 
-            if choice == "s":
-                # Save the data
-                if not actions and not any(ts.observation.get("errors") for ts in timesteps):
-                    print("\033[31m\nNo data to save (0 frames recorded).\033[0m")
+                if choice == "s":
+                    # Save the data
+                    if not actions and not any(ts.observation.get("errors") for ts in timesteps):
+                        print("没有可保存的完整数据")
+                    else:
+                        dataset_path = os.path.join(dataset_dir, "episode_" + str(current_episode_idx))
+                        saved = save_data(args, timesteps, actions, dataset_path,
+                                          raw=ros_operator.raw_streams, status=ros_operator.status_samples)
+                        if saved == dataset_path:
+                            print(f"Episode {current_episode_idx} 保存成功")
+                            current_episode_idx += 1
                 else:
-                    dataset_path = os.path.join(dataset_dir, "episode_" + str(current_episode_idx))
-                    saved = save_data(args, timesteps, actions, dataset_path,
-                                      raw=ros_operator.raw_streams, status=ros_operator.status_samples)
-                    if saved == dataset_path:
-                        print(f"Episode {current_episode_idx} 保存成功")
-                        current_episode_idx += 1
-            else:
-                # Discard the data
-                print(f"\033[31m\nEpisode discarded. {len(actions)} frames thrown away.\033[0m")
+                    # Discard the data
+                    print(f"已丢弃 {len(timesteps)} 组观测")
 
-            del timesteps, actions  # 避免在录制下一段时仍占用上一段的图像内存。
+                del timesteps, actions  # 避免在录制下一段时仍占用上一段的图像内存。
             time.sleep(0.5)
 
     except KeyboardInterrupt:
-        print("\n\033[33m\nExiting data collection...\033[0m")
+        print("\n正在退出采集")
     finally:
         keyboard_handler.cleanup()
         if ros_operator is not None:
             ros_operator.close()
         rclpy.try_shutdown()
         devices.close()
-        print("\033[32mData collection ended.\033[0m")
+        print("采集结束")
 
 
 if __name__ == "__main__":

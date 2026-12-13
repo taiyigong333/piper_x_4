@@ -1,8 +1,10 @@
 """按需启动只读采集设备，复用原 launch 的 config 覆盖机制。"""
+import os
 import re
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -41,7 +43,7 @@ def validate_devices(parser, args):
 
 
 @contextmanager
-def recording_devices(args, node):
+def recording_devices(args, node, logs=None):
     if not args.start_devices:
         yield
         return
@@ -55,6 +57,7 @@ def recording_devices(args, node):
     print(f"请求 RGB 档位 {profiles}，机械臂发布 Hz {rates}，组帧 {args.frame_rate} Hz")
     root = Path(__file__).resolve().parent
     processes = []
+    readers = []
     with tempfile.TemporaryDirectory(prefix="piper-collect-") as directory:
         # 配置由启动文件再次与本地设置合并，保留相机序列号、曝光和固件。
         config = Path(directory) / "override.yaml"
@@ -68,13 +71,24 @@ def recording_devices(args, node):
             [root/"start_cam.sh", f"cameras:={selection}", f"depth:={str(args.use_depth_image).lower()}"],
         ]
         try:
-            for cmd in commands:
-                processes.append(subprocess.Popen([*cmd, f"config:={config}"], cwd=root,
-                                                  stdin=subprocess.DEVNULL, start_new_session=True))
+            for source, cmd in zip(("arm", "camera"), commands):
+                options = {}
+                if logs:
+                    options = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   encoding="utf-8", errors="replace",
+                                   env=dict(os.environ, PYTHONUNBUFFERED="1", RCUTILS_COLORIZED_OUTPUT="0"))
+                    logs.record(source, f"启动 {cmd}")
+                proc = subprocess.Popen([*cmd, f"config:={config}"], cwd=root,
+                                        stdin=subprocess.DEVNULL, start_new_session=True, **options)
+                processes.append(proc)
+                if logs:
+                    reader = threading.Thread(target=logs.drain, args=(source, proc), daemon=True)
+                    reader.start()
+                    readers.append(reader)
             deadline = time.monotonic() + 35
             while True:
                 if any(p.poll() is not None for p in processes):
-                    raise RuntimeError("设备启动失败，请检查上方 ROS 日志")
+                    raise RuntimeError("设备启动失败，请检查本次日志目录中的 arm.log 和 camera.log")
                 if names.issubset(node.get_node_names()):
                     break
                 if time.monotonic() > deadline:
@@ -82,6 +96,8 @@ def recording_devices(args, node):
                 time.sleep(.2)
             yield
         finally:
+            if logs:
+                logs.stopping.set()
             # 只关闭本次创建的 launch，让它负责清理自己的子进程。
             for proc in processes:
                 if proc.poll() is None:
@@ -92,3 +108,5 @@ def recording_devices(args, node):
                 except subprocess.TimeoutExpired:
                     proc.terminate()
                     proc.wait(timeout=5)
+            for reader in readers:
+                reader.join(timeout=3)

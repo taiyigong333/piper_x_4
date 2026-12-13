@@ -13,6 +13,7 @@ from piper_msgs.msg import PiperStatusMsg, PosCmd
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Bool, Header, Int32, String
 
+from collection_logs import progress
 from collection_timing import IdleStop, arm_error, missing_arm, nearest, stamp_ns
 from hdf5_layout import ARM_SIDES
 from ros_runtime import BackgroundExecutor, WallRate
@@ -648,10 +649,10 @@ class RosOperator:
         auto_stop = False
         rate = WallRate(self.args.frame_rate)
         last_warning = None
+        last_progress = time.monotonic()
         last_frame_time = last_sync_report = time.monotonic()
 
         print("已准备，等待主臂目标变化，空格可结束" if self.armed else "开始录制")
-        print("\033[33mPress SPACE to stop recording, then 's' to save or 'q' to discard\033[0m\n")
 
         while rclpy.ok():
             key = keyboard_handler.get_key()
@@ -660,16 +661,10 @@ class RosOperator:
                     self.recording = False
                     self.armed = False
                 print("停止原因：静止计时达到阈值" if auto_stop else "停止原因：收到空格")
-                print(
-                    "\n\033[33m\nRecording paused. Press 's' to SAVE or 'q' to DISCARD: \033[0m",
-                    end="",
-                    flush=True,
-                )
+                print(f"已采集 {len(timesteps)} 组观测 · s 保存 / q 丢弃", flush=True)
                 choice = keyboard_handler.wait_for_key(["s", "q", "S", "Q"])
                 choice = choice.lower()
                 print(choice)
-                print("len(timesteps): ", len(timesteps))
-                print("len(actions)  : ", len(actions))
                 return timesteps, actions, choice
 
             success, result = self.get_collection_frame(timeout=min(rate.period, 0.1))
@@ -787,7 +782,12 @@ class RosOperator:
                 )
             )
             actions.append(action)
-            print("Frame data: ", count)
+            # 限制终端刷新频率，避免高帧率采集时逐帧打印。
+            if last_frame_time - last_progress >= 1:
+                last_progress = last_frame_time
+                elapsed = (self.last_collection_ns["img_front"] -
+                           timesteps[0].observation["timestamps"]["img_front"]) / 1e9
+                progress(f"录制中 · {elapsed:.1f} 秒 · {count} 帧 · 空格结束")
             if not rclpy.ok():
                 break
             rate.sleep()
