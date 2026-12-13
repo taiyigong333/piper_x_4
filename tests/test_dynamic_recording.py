@@ -84,6 +84,32 @@ class DynamicRecordingTest(unittest.TestCase):
             self.assertEqual(output.getvalue().count("重复时间 1"), 2)
             self.assertEqual(output.getvalue().count("像素完全重复 1"), 2)
 
+    def test_next_joint_eef_sources_and_final_observation(self):
+        from collect_data.view_episodes import describe
+        from pyAgxArm import ArmModel
+        from pyAgxArm.utiles.mdh_kinematics import get_mdh, fk_from_mdh
+        self.op.args.keep_leader_pauses = True
+        t = 10**9
+        for i in range(4):
+            ns = t + i*33_000_000
+            self.send(ns, ["leader_arm_right"], .01*i)
+            if i != 2:
+                self.send(ns+1_000_000, [k for k in self.op.collection_streams if k != "leader_arm_right"], .1*i)
+            self.op.raw_streams["follower_arm_right_pose"][-1][1].x = .25+i*.01
+        saved = self.record([None]*4+[" "])
+        with h5py.File(saved+".hdf5") as f:
+            self.assertEqual(f["action_joint"].id, f["action_train"].id)
+            self.assertEqual(f["action_joint_raw"].id, f["action"].id)
+            np.testing.assert_array_equal(f["status/right/action_eef_source"][:], [1,2,1])
+            np.testing.assert_allclose(f["action_joint"][:,0], [.1,.02,.3])
+            np.testing.assert_allclose(f["action_eef"][1], [.27,0,0,0,0,0,.02])
+            self.assertTrue(np.isnan(f["action_eef_raw"][1]).all())
+            pose = fk_from_mdh(get_mdh(ArmModel.PIPER_X), [.3]*6)
+            np.testing.assert_allclose(f["action_eef"][-1], [*pose,.3], atol=1e-6)
+            self.assertEqual(f["timestamps/action_joint_right"][0], t+34_000_000)
+            self.assertEqual(f["timestamps/action_eef_right"][1], t+66_000_000)
+            self.assertIn("末端动作 · 下一组", describe(f)["series"])
+
     def test_static_zero_and_next_action(self):
         t = 1797086287000000123
         for delta in (0, 33_333_333, 100_000_001):
@@ -110,6 +136,9 @@ class DynamicRecordingTest(unittest.TestCase):
             self.assertIn("leader_arm_right:out_of_sync", f.attrs["error_types"])
             self.assertEqual(len(f["observations/images/cam_right_wrist"]), 3)
             self.assertTrue(np.isnan(f["observations/eef_pose"][1, :6]).all())
+            self.assertTrue(np.isfinite(f["action_joint"][0]).all())
+            self.assertTrue(np.isnan(f["action_eef"][0]).all())
+            self.assertEqual(f["timestamps/action_eef_right"][0], -1)
             self.assertTrue(np.isnan(f["action"][0]).all())
             self.assertTrue(np.isnan(f["observations/leader/qvel"][2]).all())
             np.testing.assert_array_equal(f["valid/action_right"][:], [False, True, False])
@@ -200,14 +229,16 @@ class DynamicRecordingTest(unittest.TestCase):
         self.assertEqual(saved, self.path)
         with h5py.File(saved+".hdf5") as f:
             self.assertFalse(f.attrs["quarantined"])
-            self.assertTrue(f.attrs["incomplete_actions"])
+            self.assertFalse(f.attrs["incomplete_actions"])
             self.assertEqual(f["timestamps/img_front"][0], 1031000000)
             self.assertEqual(f["raw/right/leader/timestamps_ns"][0], 1030000000)
             self.assertEqual(f["raw/cameras/img_front/timestamps_ns"][0], 1031000000)
-            self.assertFalse(f["status/right/training_valid"][0])
+            self.assertTrue(f["status/right/training_valid"][0])
             self.assertTrue(f["status/right/training_valid"][1])
             self.assertEqual(f["timestamps/action_right"][1], 1031000000 + 2*16_666_667)
-            self.assertTrue(np.isnan(f["action_train"][0]).all())
+            np.testing.assert_allclose(f["action_joint"][0], f["observations/qpos"][1])
+            np.testing.assert_allclose(f["action_eef"][0], f["observations/eef_pose"][1])
+            self.assertEqual(f["status/right/action_source"][0], 2)
         with self.assertRaises(ValueError):
             load_hdf5(str(Path(saved).parent), Path(saved).name)
 
@@ -231,13 +262,15 @@ class DynamicRecordingTest(unittest.TestCase):
             self.assertFalse(status["is_waiting"][1])
             self.assertTrue(status["settled_at_target"][2])
             self.assertAlmostEqual(status["settle_grip_error_mm"][2], 20)
-            self.assertTrue(np.isnan(f["action_train"][0]).all())
+            np.testing.assert_allclose(f["action_joint"][0], f["observations/qpos"][1])
+            np.testing.assert_allclose(f["action_eef"][0], f["observations/eef_pose"][1])
+            self.assertEqual(f["status/right/action_source"][0], 2)
             self.assertEqual(status["action_source"][1], 2)
             self.assertAlmostEqual(f["action_train"][1,6], .08, places=6)
         with self.assertRaises(ValueError):
             load_hdf5(str(Path(saved).parent), Path(saved).name)
 
-    def test_motion_or_fault_never_filled(self):
+    def test_fault_preserves_feedback_but_stays_quarantined(self):
         self.op.args.keep_leader_pauses = True
         self.op.args.wait_seconds = .05
         for i in range(6):
@@ -248,7 +281,10 @@ class DynamicRecordingTest(unittest.TestCase):
         self.assertEqual(Path(saved).parent.name, "errors")
         with h5py.File(saved+".hdf5") as f:
             self.assertFalse(f["status/right/is_waiting"][:].any())
-            self.assertTrue(np.isnan(f["action_train"][:]).all())
+            self.assertTrue(f.attrs["quarantined"])
+            np.testing.assert_allclose(f["action_joint"][:-1], f["observations/qpos"][1:])
+            self.assertTrue(np.isnan(f["action_joint"][-1]).all())
+            self.assertTrue(np.isnan(f["action_eef"][-1]).all())
             self.assertEqual(f["raw/right/leader/qpos"].shape, (0,7))
 
     def test_camera_gap_requires_continuous_static_evidence(self):
@@ -281,7 +317,11 @@ class DynamicRecordingTest(unittest.TestCase):
         self.assertEqual(Path(saved).parent.name, "errors")
         with h5py.File(saved+".hdf5") as f:
             self.assertFalse(f["status/right/verified_static_gap"][0])
-            self.assertTrue(np.isnan(f["action_train"][0]).all())
+            self.assertFalse(f["status/right/training_valid_joint"][0])
+            self.assertFalse(f["status/right/training_valid_eef"][0])
+            np.testing.assert_allclose(f["action_joint"][0], f["observations/qpos"][1])
+            np.testing.assert_allclose(f["action_eef"][0], f["observations/eef_pose"][1])
+            self.assertEqual(f["status/right/action_source"][0], 2)
 
     def test_drop_inflight_frames_before_enter(self):
         self.op.reset(start_ns=2_000_000_000)

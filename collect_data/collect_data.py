@@ -161,6 +161,17 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
         if args.use_depth_image:
             data_dict[f"/observations/images_depth/{cam_name}"] = []
 
+    # 最后一组不一定保留为观测，但仍是最后一个动作的来源。
+    for obs in observations:
+        # 主臂法兰位姿在写盘时由同一观测的广播角计算，避免占用采样周期。
+        pose = []
+        for joints in obs["leader/qpos"].reshape(-1, ARM_WIDTH):
+            if not np.isfinite(joints).all():
+                pose.extend([np.nan] * ARM_WIDTH)
+                continue
+            pose.extend([*fk_from_mdh(mdh, joints[:6].tolist()), joints[-1]])
+        obs["leader/eef_pose"] = np.asarray(pose)
+
     for action, ts in zip(actions, timesteps):
 
         data_dict["/observations/qpos"].append(ts.observation["qpos"])
@@ -170,14 +181,7 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
 
         for field in ("qpos", "qvel", "effort"):
             data_dict[f"/observations/leader/{field}"].append(ts.observation[f"leader/{field}"])
-        # 主臂法兰位姿在写盘时由同一观测的广播角计算，避免占用采样周期。
-        pose = []
-        for joints in ts.observation["leader/qpos"].reshape(-1, ARM_WIDTH):
-            if not np.isfinite(joints).all():
-                pose.extend([np.nan] * ARM_WIDTH)
-                continue
-            pose.extend([*fk_from_mdh(mdh, joints[:6].tolist()), joints[-1]])
-        data_dict["/observations/leader/eef_pose"].append(pose)
+        data_dict["/observations/leader/eef_pose"].append(ts.observation["leader/eef_pose"])
         data_dict["/action"].append(action)
         data_dict["/collect"].append("teleop")
 
@@ -241,12 +245,12 @@ def save_data(args, timesteps, actions, dataset_path, *, raw=None, status=None):
             if raw:
                 write_raw(root, raw, ARM_SIDES[args.side])
             write_training(root, args, observations, labels, status)
-            incomplete = any((root[f"status/{side}/action_source"][:] == 0).any() for side in labels)
+            incomplete = any(not np.isfinite(root[key][:]).all() for key in ("action_joint", "action_eef"))
             root.attrs["incomplete_actions"] = incomplete
             if incomplete:
                 print("存在未补值的动作，训练请过滤 training_valid，禁止整段直接回放")
             for side, (_, wait, _, _) in labels.items():
-                print(f"{side} 自动等待 {int(wait.sum())} 帧，训练动作补值 "
+                print(f"{side} 自动等待 {int(wait.sum())} 帧，关节动作取从臂 "
                       f"{int((root[f'status/{side}/action_source'][:] == 2).sum())} 行")
     print(f"\033[32m\nSaving: {time.time() - t0:.1f} secs. %s \033[0m\n" % dataset_path)
     return dataset_path

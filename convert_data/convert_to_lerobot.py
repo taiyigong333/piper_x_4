@@ -100,7 +100,12 @@ def _load_hdf5_arrays(episode_path: str | Path) -> dict:
     with h5py.File(episode_path) as f:
         if f.attrs.get("quarantined", False):
             raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
-        actions = resolved_actions(f)
+        # 训练导出使用显式关节动作，真机回放仍保留独立的严格校验。
+        if ("action_joint" in f) != ("action_eef" in f):
+            raise ValueError("新版动作缺少关节或末端字段")
+        actions = f["action_joint"][:] if "action_joint" in f else resolved_actions(f)
+        if not np.isfinite(actions).all():
+            raise ValueError("关节训练动作不完整，禁止直接整段转换")
         data = {
             "state_images_cam_high": np.array(f["observations/images/cam_high"]),
             "state_images_cam_left_wrist": np.array(f["observations/images/cam_left_wrist"]),
@@ -108,6 +113,7 @@ def _load_hdf5_arrays(episode_path: str | Path) -> dict:
             "state_qpos": np.array(f["observations/qpos"]),
             "state_eef_pose": np.array(f["observations/eef_pose"]),
             "actions": actions,
+            "eef_actions": f["action_eef"][:] if "action_eef" in f else None,
             "language_instruction": read_episode_metadata(f).get("language_instruction", ""),
             "collect": _read_collect_labels(f, actions.shape[0]),
         }
@@ -132,6 +138,9 @@ def _load_hdf5_arrays(episode_path: str | Path) -> dict:
     if data["actions"].shape[1] != 14:
         raise ValueError(f"Expected actions to have 14 dimensions, but got {data['actions'].shape[1]}.")
 
+    poses = data["eef_actions"]
+    if poses is not None and (poses.shape != actions.shape or not np.isfinite(poses).all()):
+        raise ValueError("末端动作维度不一致或缺失")
     return data
 
 
@@ -143,6 +152,8 @@ def _apply_zero_arm(data: dict, zero_arm: str) -> None:
     data["state_qpos"][:, arm_slice] = 0.0
     data["state_eef_pose"][:, arm_slice] = 0.0
     data["actions"][:, arm_slice] = 0.0
+    if data.get("eef_actions") is not None:
+        data["eef_actions"][:, arm_slice] = 0.0
 
 
 def _build_frames_from_arrays(
@@ -192,6 +203,10 @@ def _build_frames_from_arrays(
     local_st = first_idx - 1
     local_end = min(last_idx, segment_len - 1)
 
+    # 新版 HDF5 已在采集时对齐下一组，末行也有完整动作。旧文件仍取下一观测。
+    poses = data.get("eef_actions")
+    if poses is not None:
+        local_end += 1
     if local_end <= local_st:
         raise ValueError("Need at least 2 frames after trimming to build next-frame eef actions.")
 
@@ -206,7 +221,7 @@ def _build_frames_from_arrays(
             "observation.images.cam_left_wrist": data["state_images_cam_left_wrist"][i],
             "observation.images.cam_right_wrist": data["state_images_cam_right_wrist"][i],
             "action": data["actions"][i].reshape(-1),
-            "eef_action": data["state_eef_pose"][i + 1].reshape(-1),
+            "eef_action": (poses[i] if poses is not None else data["state_eef_pose"][i + 1]).reshape(-1),
             "collect": data["collect"][i],
         }
         for i in range(st, end)
@@ -218,10 +233,10 @@ def _build_frames_from_arrays(
         "source_start_index": int(segment_start),
         "source_stop_index_exclusive": int(segment_stop),
         "start_index": int(st),
-        "end_index_inclusive": int(end),
+        "end_index_inclusive": int(end - 1),
         "kept_frames": int(len(frames)),
         "cut_head_frames": int(local_st),
-        "cut_tail_frames": int(segment_len - 1 - local_end),
+        "cut_tail_frames": int(segment_len - 1 - last_idx),
         "cut_head_enabled": cut_head,
         "cut_tail_enabled": cut_tail,
     }

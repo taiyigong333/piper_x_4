@@ -4,6 +4,10 @@
 
 文档更新于 2026-12-13，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/README.md)，能力、接口和数据格式见 [功能说明](docs/03-数据规范/功能与数据格式.md)。
 
+## 2026-12-13 关节与末端动作
+
+以[当前动作规则](docs/03-数据规范/数据采集规则与判定逻辑.md#6-动作与训练样本)为准。next_joint_eef_v1 按下一组选择主臂目标或从臂反馈，等待不再是训练动作替代条件。旧版记录中的“仅等待补值”仅适用于历史训练数据和真机回放校验。未重写历史 HDF5。
+
 ## 2026-12-13 采集日志与文档分类
 
 [日志说明](docs/02-采集与使用/采集日志.md)。collection_logs.py 管理启动批次和每次回车记录，collection_devices.py 通过独立线程读取本次启动的两个 launch。日志仅在当前分组 logs/ 下，不改变 HDF5。测试入口为 tests/test_collection_logs.py。文档按部署、采集、数据规范、测试归档，入口为 [docs/README.md](docs/README.md)。新增测试按[测试目录](docs/04-测试与验证/README.md)的日期规则维护。

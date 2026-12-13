@@ -16,7 +16,10 @@ from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_metadata, read_episod
 
 FIELDS = {
     "主臂 · 下一时刻动作": "action",
-    "训练动作 · 含等待补值": "action_train",
+    "关节动作 · 下一组": "action_joint",
+    "末端动作 · 下一组": "action_eef",
+    "主臂 · 下一组末端原值": "action_eef_raw",
+    "旧版训练动作 · 含等待补值": "action_train",
     "主臂 · 同帧关节目标": "observations/leader/qpos",
     "主臂 · 目标速度（差分）": "observations/leader/qvel",
     "主臂 · 末端目标（正解）": "observations/leader/eef_pose",
@@ -149,6 +152,8 @@ def describe(file):
         indices = np.unique(np.r_[indices, edges-1, edges, edges+1].clip(0, count-1))
     series = {}
     for label, key in FIELDS.items():
+        if key == "action_train" and "action_joint" in file:
+            continue
         if key in file:
             if file[key].shape != file["action"].shape:
                 raise ValueError(f"{key} 维度与动作不一致")
@@ -227,7 +232,7 @@ def handler(root):
                             return "image/jpeg", image_bytes(file, query["camera"][0], index)
                         if url.path != "/values":
                             raise ValueError("未知请求")
-                        data = {label: numeric(file[key][index]) for label, key in FIELDS.items() if key in file}
+                        data = {label: numeric(file[key][index]) for label, key in FIELDS.items() if key in file and not (key == "action_train" and "action_joint" in file)}
             return "application/json", json.dumps(data, allow_nan=False).encode()
 
         def log_message(self, fmt, *args):

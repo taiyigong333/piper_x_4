@@ -39,7 +39,7 @@ figure{min-width:0}figure img{display:block;max-height:42vh;border-radius:6px}fi
 <div class="row"><button id="jump">下一处异常</button><button id="waitJump" hidden>下一段等待</button><output id="legend"></output></div>
 </section>
 <section><div class="row"><h2>机械臂轨迹</h2><label>曲线分量 <select id="axis"></select></label></div>
-<p>观测取当前帧，原始动作取下一帧主臂目标。训练动作只在已判定的等待段使用下一帧从臂位置。破折号表示无有效值。点击曲线定位，方向键逐帧，空格播放。</p>
+<p>观测取当前帧，原始动作取下一帧主臂目标。新版关节与末端动作优先取下一组主臂目标，缺报时使用下一组从臂反馈。旧版仅在等待时补值。破折号表示无有效值。点击曲线定位，方向键逐帧，空格播放。</p>
 <div id="cards" class="grid"></div></section></div></main>
 <script>
 'use strict';
@@ -85,7 +85,7 @@ function initializeTimeline(){
   el('waitJump').hidden=!waits.length;
   el('waitJump').onclick=()=>{stop();el('slider').value=waits.find(i=>i>+el('slider').value)??waits[0];show()};
   const label=t.quarantined?'隔离文件 · ':'';
-  el('overview').textContent=label+info.frames+' 帧 · '+(t.ms?'实测跨度 ':'估算跨度 ')+(stamp(info.frames-1)/1000).toFixed(3)+' s · '+(t.filled?'训练动作':'动作')+'无效 '+invalid.size+' 帧 · 原始动作未变 '+same.size+' 帧'+(t.filled?' · 等待补值 '+Object.keys(t.filled).length+' 行':'');
+  el('overview').textContent=label+info.frames+' 帧 · '+(t.ms?'实测跨度 ':'估算跨度 ')+(stamp(info.frames-1)/1000).toFixed(3)+' s · '+(t.filled?'训练动作':'动作')+'无效 '+invalid.size+' 帧 · 原始动作未变 '+same.size+' 帧'+(t.filled?' · 从臂取值 '+Object.keys(t.filled).length+' 行':'');
   el('scanResult').textContent='';el('scan').disabled=false;
   el('legend').textContent='橙色 缺失或异常'+(t.ms?'　红色 时间缺口 '+breaks.size+' 处':'　旧文件无时间戳')+'　紫色 相邻图像相同（需检查）'+(t.waiting?'　绿色 自动等待':'');
   el('jump').disabled=!flags.size;
@@ -101,14 +101,14 @@ function diagnostics(i){
   if(t.settling?.[i])messages.push(t.settling[i].map(side=>sides[side]+'臂收尾中，当前目标缺失').join('、'));
   if(t.settled?.[i])messages.push(t.settled[i].map(side=>sides[side]+'臂已在最后目标附近停稳').join('、'));
   if(t.waiting?.[i])messages.push(t.waiting[i].map(side=>sides[side]+'臂自动等待').join('、'));
-  if(t.filled?.[i])messages.push(t.filled[i].map(side=>sides[side]+'臂原始动作缺失，使用下一帧从臂位置').join('、'));
+  if(t.filled?.[i])messages.push(t.filled[i].map(side=>sides[side]+'臂目标缺失，关节动作取下一组从臂反馈').join('、'));
   if(same.has(i))messages.push('动作数值与上一帧相同');
   note.textContent=messages.join('　')||'当前行动作有效';
   const offsets=Object.entries(t.offsets).filter(([k])=>k!=='img_front').map(([k,a])=>{
-    const name=k.replace('img_right','右腕').replace('img_left','左腕').replace('leader_arm_','主臂 ').replace('follower_arm_','从臂 ').replace('action_','下一动作 ').replace('right','右').replace('left','左').replace('_pose','位姿');
+    const name=k.replace('img_right','右腕').replace('img_left','左腕').replace('leader_arm_','主臂 ').replace('follower_arm_','从臂 ').replace('action_joint_','关节动作 ').replace('action_eef_','末端动作 ').replace('action_','主臂原始动作 ').replace('right','右').replace('left','左').replace('_pose','位姿');
     return name+' '+millis(a[i]);
   });
-  for(const [side,values] of Object.entries(t.training_ms||{}))offsets.push(sides[side]+'训练动作 '+millis(values[i]));
+  for(const [side,values] of Object.entries(t.training_ms||{}))if(!t.offsets['action_joint_'+side])offsets.push(sides[side]+'训练动作 '+millis(values[i]));
   el('clock').textContent=t.ms?'到下一帧 '+millis(t.dt[i])+'　相对固定相机偏差　'+offsets.join('　'):'无逐帧时间戳，按 '+(info.fps||30)+' FPS 估算，无法判断时间缺口。';
   const canvas=el('track'),ctx=canvas.getContext('2d'),w=canvas.width=canvas.clientWidth||800;
   ctx.fillStyle='#dbe5eb';ctx.fillRect(0,4,w,16);

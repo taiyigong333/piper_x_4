@@ -137,9 +137,16 @@ def label_episode(args, observations, status, raw):
 
 
 def write_training(root, args, observations, labels, status):
-    """动作按下一观测配对。等待标记属于观测行，补值来源属于动作行。"""
+    """动作按下一观测配对，等待标记不参与主从来源选择。"""
     root["action_raw"] = root["action"]  # 硬链接保证原始动作只有一份
-    training = root["action"][:]
+    root["action_joint_raw"] = root["action"]
+    training = root["action_joint_raw"][:]
+    # 训练动作以下一组为准。隔离文件的末行无下一组，保留缺失。
+    eef = np.full_like(training, np.nan)
+    for i, nxt in enumerate(observations[1:len(training)+1]):
+        eef[i] = nxt["leader/eef_pose"]
+    root["action_eef_raw"] = eef
+    root.attrs["action_schema"] = "next_joint_eef_v1"
     size = len(training)
     continuous = root["valid/continuous"][:]
     group = root.create_group("status")
@@ -164,17 +171,40 @@ def write_training(root, args, observations, labels, status):
         if args.record_raw:
             ds = root.create_dataset(f"raw/{side}/status", data=np.asarray(samples, dtype=np.int64).reshape(-1, 3))
             ds.attrs["columns"] = "callback_ns,arm_status,err_code"
+        # 每侧独立选择下一组来源。位姿是独立话题，不能用关节时间冒充位姿时间。
         source = np.zeros(size, dtype=np.uint8)
-        source[np.isfinite(training[:, block]).all(axis=1)] = 1
-        stamps = root[f"timestamps/action_{side}"][:]
-        for i in range(min(size, len(observations)-1)):
-            if source[i] == 0 and waiting[i+1] and (continuous[i] or verified[i]):
-                nxt = observations[i+1]
+        pose_source = np.zeros_like(source)
+        stamps = np.full(size, -1, dtype=np.int64)
+        pose_stamps = stamps.copy()
+        for i, nxt in enumerate(observations[1:size+1]):
+            times = nxt["timestamps"]
+            leader_ns = times[f"leader_arm_{side}"]
+            if leader_ns >= 0 and np.isfinite(training[i, block]).all():
+                source[i] = pose_source[i] = 1
+                stamps[i] = pose_stamps[i] = leader_ns
+                continue
+            training[i, block] = np.nan
+            eef[i, block] = np.nan
+            joint_ns = times[f"follower_arm_{side}"]
+            pose_ns = times[f"follower_arm_{side}_pose"]
+            if joint_ns >= 0 and np.isfinite(nxt["qpos"][block]).all():
                 training[i, block] = nxt["qpos"][block]
-                stamps[i] = nxt["timestamps"][f"follower_arm_{side}"]
-                source[i] = 2
-        sg["training_timestamp_ns"] = stamps
-        sg["action_source"] = source
-        sg["action_source"].attrs["codes"] = "0=missing,1=leader_target,2=waiting_follower_qpos"
-        sg["training_valid"] = (source != 0) & (continuous | ((source == 2) & verified[:size]))
-    root["action_train"] = training
+                stamps[i], source[i] = joint_ns, 2
+            # 第七维开口来自关节反馈，缺少它时不能组成完整的末端动作。
+            if source[i] == 2 and pose_ns >= 0 and np.isfinite(nxt["eef_pose"][block]).all():
+                eef[i, block] = nxt["eef_pose"][block]
+                pose_stamps[i], pose_source[i] = pose_ns, 2
+        for key, codes, ns in (("joint", source, stamps), ("eef", pose_source, pose_stamps)):
+            sg[f"action_{key}_source"] = codes
+            sg[f"action_{key}_source"].attrs["codes"] = "0=missing,1=leader_target,2=follower_feedback"
+            root[f"timestamps/action_{key}_{side}"] = ns
+            root[f"valid/action_{key}_{side}"] = codes != 0
+            # 动作数值与是否可用于训练分开判断。保留原有经核验等待的跨帧规则。
+            static = (codes == 2) & verified[:size] & sg["next_is_waiting"][:]
+            sg[f"training_valid_{key}"] = (codes != 0) & (continuous | static)
+        sg["training_timestamp_ns"] = root[f"timestamps/action_joint_{side}"]
+        sg["action_source"] = sg["action_joint_source"]
+        sg["training_valid"] = sg["training_valid_joint"]
+    root["action_joint"] = training
+    root["action_eef"] = eef
+    root["action_train"] = root["action_joint"]
