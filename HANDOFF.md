@@ -2,6 +2,10 @@
 
 文档更新于 2026-12-13，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/使用说明.md)，能力、接口和数据格式见 [功能说明](docs/功能与数据格式.md)。
 
+## 2026-12-13 旋转红方块
+
+右臂六组条件共用 rotating_red_square 任务，固定训练指令见 config/tasks.yaml。用 config/rotating_red_square/ 下的 YAML 区分 cw、ccw 和 slow、medium、fast，方向与速度写入 subdir 和 comment。见[六组启动命令](docs/数据采集.md#旋转红方块六组采集)。没有转盘控制逻辑。
+
 ## 2026-12-13 任务文本与分层目录
 
 - 采集支持 `--language_instruction`、`--comment` 和 `--subdir`，显式参数优先。详见[使用说明](docs/数据采集.md#任务描述注释和分层目录)。两类文本和任务名、分组路径均写入正常及隔离 HDF5 的 metadata。历史文件不回填。

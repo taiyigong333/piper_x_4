@@ -1,0 +1,3 @@
+task_name: rotating_red_square
+subdir: "ccw/fast"
+comment: "逆时针，高速"

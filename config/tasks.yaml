@@ -42,3 +42,16 @@ demo:
     restore_before_recording: false
   replay:
     dataset_dir: datasets
+
+# 六组共用训练指令。方向和转速标签分别由 config/rotating_red_square/ 选择。
+rotating_red_square:
+  language_instruction: "grasp the rotating red square"
+  collection:
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+    fix_zero: none
+    stop_on_idle: false
+    record_raw: true
+  replay:
+    dataset_dir: datasets
