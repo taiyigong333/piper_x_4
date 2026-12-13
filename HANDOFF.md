@@ -4,7 +4,7 @@
 
 ## 2026-12-13 旋转红方块
 
-右臂六组条件共用 rotating_red_square 任务，固定训练指令见 config/tasks.yaml。用 config/rotating_red_square/ 下的 YAML 区分 cw、ccw 和 slow、medium、fast，方向与速度写入 subdir 和 comment。见[六组启动命令](docs/数据采集.md#旋转红方块六组采集)。没有转盘控制逻辑。
+右臂六组条件共用 rotating_red_square 任务，固定训练指令见 config/tasks.yaml。用 config/rotating_red_square/ 下的 YAML 区分 cw、ccw 和 slow、medium、fast，subdir 保留方向和档位，comment 另含设定角速度。低、中、高速分别为 10、20、30°/s，理论每圈 36、18、12 秒。历史文件不回填。见[六组启动命令](docs/数据采集.md#旋转红方块六组采集)。没有转盘控制逻辑。
 
 ## 2026-12-13 任务文本与分层目录
 

@@ -1,3 +1,3 @@
 task_name: rotating_red_square
 subdir: "cw/slow"
-comment: "顺时针，低速"
+comment: "顺时针，低速，10°/s"

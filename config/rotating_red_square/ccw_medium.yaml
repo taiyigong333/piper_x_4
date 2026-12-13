@@ -1,3 +1,3 @@
 task_name: rotating_red_square
 subdir: "ccw/medium"
-comment: "逆时针，中速"
+comment: "逆时针，中速，20°/s"
