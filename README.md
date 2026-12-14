@@ -1,5 +1,7 @@
 ## piperx 部署
 
+[右侧录制到 Dataset v2.1](docs/02-采集与使用/数据采集.md#右侧双相机录制与导出) · [转换和回读](docs/02-采集与使用/数据查看与转换.md#右侧-v2-导出与回读) · [独立环境](docs/01-部署与设备/环境与配置.md#lerobot-dataset-v21-环境)
+
 **2026-12-14 · [V2 右侧双相机采集](docs/03-数据规范/V2右侧采集.md)** · [验证与交接](docs/05-V2升级/CODEX_HANDOFF.md)。显式配置启用，现有任务默认 V1。下文旧版动作补值规则仅适用于 V1。
 
 piperx 部署基于 Ubuntu 22.04、ROS 2 Humble 和 pyAgxArm。

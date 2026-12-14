@@ -61,7 +61,10 @@ def main():
             jobs.append((path, task))
     if not jobs:
         parser.error("没有可用的连续片段")
-    from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
+    # 同一个 Python 包名对应多代数据格式，在创建输出目录前校验。
+    from lerobot.common.datasets.lerobot_dataset import CODEBASE_VERSION, LeRobotDataset
+    if CODEBASE_VERSION != "v2.1":
+        parser.error("请用 scripts/lerobot_python.sh 运行，要求 Dataset v2.1")
     options = load_config("conversion")
     dataset = LeRobotDataset.create(repo_id=args.repo_id, root=args.output, fps=reference[0],
                                     features=reference[1], robot_type=options["robot_type"],
@@ -69,6 +72,8 @@ def main():
     for path, task in jobs:
         with h5py.File(path) as root:
             export(root, dataset, task, args.window)
+    print(f"Dataset {CODEBASE_VERSION} · {dataset.meta.total_episodes} 段 · "
+          f"{dataset.meta.total_frames} 帧 · {args.output}")
 
 
 if __name__ == "__main__":
