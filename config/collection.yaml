@@ -65,3 +65,13 @@ start_devices: false
 resolution: ""
 camera_fps: 0
 arm_hz: 0
+
+# 旧任务沿用 V1。V2 使用 config/collection_v2.yaml 显式启用。
+schema_version: 1
+record_raw_can: true
+camera_tolerance_ms: 10.0
+joint_tolerance_ms: 6.0
+pose_tolerance_ms: 8.0
+image_workers: 6
+image_queue_frames: 120
+flush_seconds: 2.0

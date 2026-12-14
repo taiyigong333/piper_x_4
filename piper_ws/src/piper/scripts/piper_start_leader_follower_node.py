@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """原版 mode 0 示教反馈和 mode 1 回放的 ROS 2 节点。"""
 
+import json
 import math
 import time
 
@@ -10,7 +11,7 @@ from piper_msgs.msg import PiperStatusMsg, PosCmd
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 
 from piper_config import arm_parameters, load_config
@@ -82,6 +83,10 @@ class PiperNode(Node):
         self.pose_pub = self.create_publisher(PoseStamped, f"/follower/end_pose_{side}", 1)
         self.euler_pub = self.create_publisher(PosCmd, f"/follower/end_pose_euler_{side}", 1)
         if self.mode == 0:
+            self.raw_pub = (self.create_publisher(String, "/piper/right/samples_v2", 64)
+                            if side == "right" else None)
+            self.raw_last = {}
+            self.raw_sequence = 0
             self.leader_pub = self.create_publisher(JointState, f"/leader/joint_{side}", 1)
             if services:
                 # 服务按逻辑侧别命名，换接 USB-CAN 后采集器的默认服务名仍然有效。
@@ -139,6 +144,8 @@ class PiperNode(Node):
         if pose is not None:
             self._publish_pose(pose, follower)
         if self.mode == 0:
+            if self.raw_pub is not None and self.raw_pub.get_subscription_count():
+                self._publish_raw()
             leader = self.arm.leader_joints()
             if leader is not None:
                 positions, grip_force = leader
@@ -149,6 +156,30 @@ class PiperNode(Node):
                 self.get_logger().warning("等待主臂六轴和宽度模式夹爪广播目标", throttle_duration_sec=5.0)
         elif self.enable_deadline is not None:
             self._poll_enable()
+
+    def _publish_raw(self):
+        # 不更改旧话题。一个包携带本次更新的所有流，整数纳秒不经过浮点数组。
+        rows = dict(self.arm.acquisition_samples())
+        feedback = self.robot.get_arm_status()
+        if self.arm.fresh(feedback):
+            stamp = feedback.timestamp
+            row = {key: int(getattr(feedback.msg, key)) for key in STATUS_FIELDS}
+            if feedback.timestamp == stamp:
+                rows["follower/status"] = dict(timestamp_ns=round(stamp*1e9), **row)
+        updates = {}
+        for key, row in rows.items():
+            stamp = row["timestamp_ns"]
+            signature = row.get("subframe_ns", (stamp,))
+            last = self.raw_last.get(key)
+            # 不把仅部分子帧刷新的组合再发布成新目标。
+            if last and any(a <= b for a, b in zip(signature, last)):
+                continue
+            self.raw_last[key] = signature
+            updates[key] = row
+        if updates:
+            self.raw_sequence += 1
+            packet = [self.raw_sequence, time.time_ns(), updates]
+            self.raw_pub.publish(String(data=json.dumps(packet, separators=(",", ":"))))
 
     def _publish_status(self):
         feedback = self.robot.get_arm_status()

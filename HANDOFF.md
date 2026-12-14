@@ -1,5 +1,7 @@
 # piperx 项目交接
 
+**2026-12-14 · [V2 右侧双相机采集](docs/03-数据规范/V2右侧采集.md)** · [验证与交接](docs/05-V2升级/CODEX_HANDOFF.md)。显式配置启用，现有任务默认 V1。下文旧版动作补值规则仅适用于 V1。
+
 [数据采集规则与判定逻辑](docs/03-数据规范/数据采集规则与判定逻辑.md) · 人工审阅、时间轴、动作来源和维护检查清单
 
 文档更新于 2026-12-13，设备话题短测来自 2026-11-26，部署复核来自 2026-11-28。项目目录为 `/home/cv/gcj/new/projectt/data_collect/code`，参考仓库目录为上一级 `reference`。远端为 [taiyigong333/piper_x_4](https://github.com/taiyigong333/piper_x_4)。部署与操作见 [使用说明](docs/README.md)，能力、接口和数据格式见 [功能说明](docs/03-数据规范/功能与数据格式.md)。

@@ -21,7 +21,7 @@ from piper_config import episode_directory, parse_workflow
 from ros_runtime import WallRate
 
 
-def load_hdf5(dataset_dir, dataset_name):
+def load_hdf5(dataset_dir, dataset_name, frame_rate=None):
     dataset_path = os.path.join(dataset_dir, dataset_name + ".hdf5")
     if not os.path.isfile(dataset_path):
         raise FileNotFoundError(f"Dataset does not exist at {dataset_path}")
@@ -29,6 +29,22 @@ def load_hdf5(dataset_dir, dataset_name):
     with h5py.File(dataset_path, "r") as root:
         if root.attrs.get("quarantined", False):
             raise ValueError("异常采集文件已隔离，禁止直接用于回放或转换")
+        if root.attrs.get("schema_version") == 2:
+            from hdf5_layout import v2_arrays, v2_grid
+            import numpy as np
+            grid = v2_grid(root)
+            arrays = v2_arrays(root)
+            action = arrays["action_joint"]
+            direct = arrays["observations/eef_pose"]
+            # 回放不允许剪掉无效网格后重新连接轨迹，也不允许改变采集时间尺度。
+            if frame_rate is not None and frame_rate != root.attrs["frame_rate"]:
+                raise ValueError("V2 回放频率必须和网格一致")
+            if (not len(action) or not grid["training_valid_eef"][:].all()
+                    or not grid["training_valid_joint"][:].all()
+                    or not np.isfinite(action).all() or not np.isfinite(direct).all()):
+                raise ValueError("V2 轨迹不完整，禁止回放")
+            side = read_episode_side(root, arrays["observations/qpos"], action, direct)
+            return action, direct, side
         qpos = root["/observations/qpos"][()]
         action = resolved_actions(root)
         eef_pose = root["/observations/eef_pose"][()]
@@ -56,7 +72,7 @@ def publish_eef_replay(publisher, eef_pose):
 def replay(node, args):
     dataset_dir = episode_directory(args)
     dataset_name = f"episode_{args.episode_idx}"
-    actions, eef_poses, arm_side = load_hdf5(dataset_dir, dataset_name)
+    actions, eef_poses, arm_side = load_hdf5(dataset_dir, dataset_name, args.frame_rate)
     if len(actions) == 0:
         return
 

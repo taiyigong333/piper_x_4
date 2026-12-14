@@ -40,6 +40,9 @@ def load_hdf5(dataset_dir, dataset_name):
         raise FileNotFoundError(f"Dataset does not exist at {dataset_path}")
 
     with h5py.File(dataset_path, "r") as root:
+        if root.attrs.get("schema_version") == 2:
+            from hdf5_layout import preview_arrays
+            return (*preview_arrays(root), "right")
         qpos = root["/observations/qpos"][()]
         action = root["/action"][()]
         eef_pose = root["/observations/eef_pose"][()]
@@ -53,14 +56,13 @@ def load_hdf5(dataset_dir, dataset_name):
 
 def save_video(image_dict, action, dt, video_path, sides):
     cam_names = list(image_dict.keys())
-    merged_video = np.concatenate([image_dict[cam_name] for cam_name in cam_names], axis=2)
-
-    n_frames, height, width, _ = merged_video.shape
+    n_frames, height = image_dict[cam_names[0]].shape[:2]
+    width = sum(images.shape[2] for images in image_dict.values())
     fps = int(round(1 / dt))
     writer = cv2.VideoWriter(video_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
     for frame_idx in range(n_frames):
-        image = merged_video[frame_idx][:, :, [2, 1, 0]]
+        image = np.concatenate([images[frame_idx] for images in image_dict.values()], axis=1)[:, :, ::-1]
         writer.write(image)
         cv2.imshow("images", image)
         cv2.waitKey(max(1, int(dt * 1000)))

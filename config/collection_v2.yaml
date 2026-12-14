@@ -1,0 +1,15 @@
+# 仅右侧主从臂、主视角和右腕 RGB。
+schema_version: 2
+task_name: camera_test_v2
+dataset_dir: datasets
+subdir: "640x480/60hz_to_30hz"
+side: right
+restore_before_recording: false
+fix_zero: none
+start_on_motion: true
+start_devices: true
+resolution: "640x480"
+camera_fps: 60
+frame_rate: 30
+record_raw: true
+record_raw_can: true

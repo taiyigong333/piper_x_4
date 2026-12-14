@@ -346,8 +346,24 @@ def get_arguments(argv=None):
     parser.add_argument("--restore_arm_right_service", type=str, help="Restore right leader-follower mode.")
     parser.add_argument("--zero_arm_service_timeout", type=float, help="Service timeout in seconds.")
     parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
+    parser.add_argument("--schema_version", type=int, choices=(1, 2))
+    parser.add_argument("--record_raw_can", action=argparse.BooleanOptionalAction)
+    for key in ("camera_tolerance_ms", "joint_tolerance_ms", "pose_tolerance_ms", "flush_seconds"):
+        parser.add_argument("--"+key, type=float)
+    for key in ("image_workers", "image_queue_frames"):
+        parser.add_argument("--"+key, type=int)
     args = parse_workflow(parser, "collection", argv)
     validate_devices(parser, args)
+    if args.schema_version == 2:
+        if args.side != "right":
+            parser.error("V2 当前只支持主视角、右腕和右侧主从臂，请使用 --side right")
+        if args.use_depth_image or not args.record_raw or args.fix_zero != "none" or args.restore_before_recording:
+            parser.error("V2 仅支持只读 RGB 原始录制，请关闭回零、恢复及深度")
+        if min(args.camera_tolerance_ms, args.joint_tolerance_ms, args.pose_tolerance_ms,
+               args.flush_seconds, args.image_workers, args.image_queue_frames) <= 0 or args.frame_rate > 1000:
+            parser.error("V2 容差、队列和写盘参数必须为正，网格频率不得超过 1000 Hz")
+        if any(not name or "/" in name or name in (".", "..") for name in args.camera_names):
+            parser.error("相机键必须是独立的 HDF5 名称")
     if not (0 < args.settle_window_ms <= args.settle_min_ms and
             0 < args.settle_range_deg <= args.settle_target_deg):
         parser.error("收尾窗口及角度应为正，窗口不超过停发时长，静止范围不超过目标容差")
@@ -391,7 +407,11 @@ def main():
     dataset_dir.mkdir(parents=True, exist_ok=True)
     with collection_session(dataset_dir) as logs:
         logs.record("collector", f"实际参数 {vars(args)}")
-        run_collection(args, dataset_dir, logs)
+        if args.schema_version == 2:
+            from collection_v2 import run_v2
+            run_v2(args, dataset_dir, logs, KeyboardHandler(), get_next_episode_idx)
+        else:
+            run_collection(args, dataset_dir, logs)
 
 
 def run_collection(args, dataset_dir, logs):

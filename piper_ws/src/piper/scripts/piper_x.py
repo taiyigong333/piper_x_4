@@ -51,6 +51,7 @@ class PiperX:
         if after != stamps or values is None:
             return None
         # 取三组六轴子帧中最早的 SDK 时间，避免只更新一组就把旧轴标为新数据。
+        self.last_subframes = tuple(round(t * 1e9) for t in before)
         self.snapshot_ns[groups] = round(min(before) * 1_000_000_000)
         return values
 
@@ -80,3 +81,40 @@ class PiperX:
 
     def flange_pose(self):
         return self._snapshot(self.pose_groups, self.robot.get_flange_pose)
+
+    def acquisition_samples(self):
+        """仅供 mode 0。分开读取，任何一路停发都不阻塞其他反馈。"""
+        for key, groups, getter, field in (
+            ("leader/joint", self.leader_groups, self.robot.get_leader_joint_angles, "qpos"),
+            ("follower/joint", self.follower_groups, self.robot.get_joint_angles, "qpos"),
+            ("follower/pose", self.pose_groups, self.robot.get_flange_pose, "eef_euler"),
+        ):
+            values = self._snapshot(groups, getter)
+            if values is not None:
+                stamps = self.last_subframes
+                yield key, dict(timestamp_ns=max(stamps), subframe_ns=stamps, **{field: values})
+
+        for role, getter in (("leader", self.gripper.get_gripper_ctrl_states),
+                             ("follower", self.gripper.get_gripper_status)):
+            grip = getter()
+            if not self.fresh(grip):
+                continue
+            stamp, msg = grip.timestamp, grip.msg
+            row = dict(timestamp_ns=round(stamp*1e9), width=float(msg.value))
+            if role == "leader":
+                row.update(mode=int(msg.status_code), force_command=float(msg.force),
+                           valid=msg.status_code in (0, 1, 2, 3))
+            else:
+                row.update(mode=str(msg.mode), force_feedback=float(msg.force), valid=msg.mode == "width")
+            if stamp == grip.timestamp:
+                yield role + "/gripper", row
+
+        # 电机反馈并非六轴位置子帧，分别保存各自的源时间。
+        for i in range(1, 7):
+            motor = self.robot.get_motor_states(i)
+            if self.fresh(motor):
+                stamp = motor.timestamp
+                row = dict(timestamp_ns=round(stamp*1e9), qvel=float(motor.msg.velocity),
+                           current=float(motor.msg.current), effort=float(motor.msg.torque))
+                if stamp == motor.timestamp:
+                    yield f"follower/motor{i}", row

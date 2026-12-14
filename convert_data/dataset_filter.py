@@ -2,6 +2,28 @@ import os
 import h5py
 import numpy as np
 import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hdf5_layout import v2_arrays, v2_grid
+
+
+def samples(dataset, key):
+    if dataset.attrs.get("schema_version") != 2:
+        return dataset[key][:] if key in dataset else None
+    if dataset.attrs.get("quarantined"):
+        return None
+    arrays = v2_arrays(dataset)
+    name = key.strip("/")
+    if name == "action":
+        name = "action_joint"
+    if name not in arrays:
+        return None
+    data = arrays[name]
+    mask = v2_grid(dataset)["training_valid_eef"][:]
+    return data[mask & np.isfinite(data).all(axis=1)]
+
 
 
 def analyze_outliers_by_std(root_dir: str, data_key: str, std_threshold: float = 5.0):
@@ -26,8 +48,9 @@ def analyze_outliers_by_std(root_dir: str, data_key: str, std_threshold: float =
     for file_path in files:
         try:
             with h5py.File(file_path, "r") as dataset:
-                if data_key in dataset:
-                    all_data.append(dataset[data_key][:])
+                data = samples(dataset, data_key)
+                if data is not None and len(data):
+                    all_data.append(data)
         except Exception as e:
             print(f"Warning: Could not process file {file_path} during stats calculation: {e}")
 
@@ -51,10 +74,9 @@ def analyze_outliers_by_std(root_dir: str, data_key: str, std_threshold: float =
     for file_path in files:
         try:
             with h5py.File(file_path, "r") as dataset:
-                if data_key not in dataset:
+                data = samples(dataset, data_key)
+                if data is None or not len(data):
                     continue
-
-                data = dataset[data_key][:]
 
                 # Calculate z-score for all data points
                 z_scores = np.abs((data - global_mean) / global_std)

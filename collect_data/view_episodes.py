@@ -11,7 +11,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hdf5_layout import ARM_SIDES, ARM_WIDTH, read_episode_metadata, read_episode_side
+from hdf5_layout import episode_view, v2_grid, ARM_SIDES, ARM_WIDTH, read_episode_metadata, read_episode_side
 
 
 FIELDS = {
@@ -34,6 +34,17 @@ FIELDS = {
 def raw_summary(file):
     """只读时间向量，主臂停发时不把整个视频长度当作有效发布时长。"""
     rows = []
+    if file.attrs.get("schema_version") == 2:
+        for role in ("leader", "follower"):
+            for key, stream in file.root["raw/right/"+role].items():
+                ts = stream["timestamp_ns"][:]
+                d = np.diff(ts)
+                d = d[d > 0]
+                rows.append(dict(side="right", stream=role+"/"+key, samples=len(ts),
+                                 invalid=int((~stream["valid"][:]).sum()),
+                                 hz=round(1e9/np.median(d), 1) if len(d) else None,
+                                 max_ms=round(float(d.max())/1e6, 2) if len(d) else None))
+        return rows
     for side, group in file.get("raw", {}).items():
         for key in ("leader", "follower", "pose"):
             if key not in group:
@@ -58,6 +69,18 @@ def timeline(file):
                   error_types=str(file.attrs.get("error_types", "")),
                   unchanged=unchanged.tolist(), invalid=np.flatnonzero(invalid).tolist(),
                   issues={}, gaps=[], ms=None, dt=None, offsets={})
+    if file.attrs.get("schema_version") == 2:
+        grid = v2_grid(file.root)
+        ts = grid["timestamps_ns"][:]
+        result["ms"] = ((ts[:-1]-ts[0])/1e6).tolist()
+        result["dt"] = (np.diff(ts)/1e6).tolist()
+        result["invalid"] = np.flatnonzero(~grid["training_valid_eef"][:]).tolist()
+        for name, stream in grid["cameras"].items():
+            good = stream["valid"][:-1]
+            result["offsets"][name] = np.where(good, stream["offset_ns"][:-1]/1e6, None).tolist()
+            for i in np.flatnonzero(~good):
+                result["issues"].setdefault(int(i), []).append(name+" 缺帧")
+        return result
     if "timestamps/img_front" not in file:
         return result
     if "action_train" in file:
@@ -120,6 +143,9 @@ def adjacent_duplicates(file):
         previous = None
         repeated = []
         for i in range(len(ds)):
+            if file.attrs.get("schema_version") == 2 and not v2_grid(file.root)["cameras/"+name+"/valid"][i]:
+                previous = None
+                continue
             current = ds[i]
             if previous is not None and np.array_equal(previous, current):
                 repeated.append(i)
@@ -129,6 +155,8 @@ def adjacent_duplicates(file):
 
 
 def describe(file):
+    if isinstance(file, h5py.File):
+        file = episode_view(file)
     side = read_episode_side(file, file["observations/qpos"], file["action"], file["observations/eef_pose"])
     count = len(file["action"])
     if not count:
@@ -171,6 +199,8 @@ def image_bytes(file, camera, index):
     group, name = camera.split("/")
     if group not in ("images", "images_depth"):
         raise ValueError("未知相机组")
+    if isinstance(file, h5py.File):
+        file = episode_view(file)
     frame = file[f"observations/{group}/{name}"][index]
     if group == "images_depth":
         # 深度仅作预览，逐帧按有效深度范围着色。
@@ -219,7 +249,8 @@ def handler(root):
                 path = (root / query["file"][0]).resolve()
                 if not path.is_relative_to(root) or not path.match("episode_*.hdf5"):
                     raise ValueError("文件超出数据目录或文件名无效")
-                with h5py.File(path, "r") as file:
+                with h5py.File(path, "r") as root_file:
+                    file = episode_view(root_file)
                     if url.path == "/info":
                         data = describe(file)
                     elif url.path == "/duplicates":

@@ -1,10 +1,14 @@
 # coding=utf-8
 import argparse
 import os
+import sys
 from dataclasses import dataclass
 
 import h5py
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from hdf5_layout import preview_arrays, v2_grid
 
 ARM_STATE_NAMES = [
     "joint0",
@@ -38,6 +42,7 @@ class EpisodeData:
     image_dict: dict[str, np.ndarray]
     depth_image_dict: dict[str, np.ndarray]
     collect: np.ndarray | None = None
+    fps: int = FRAME_RATE
 
 
 @dataclass
@@ -85,6 +90,9 @@ def load_hdf5(dataset_path):
         raise FileNotFoundError(f"Dataset does not exist at {dataset_path}")
 
     with h5py.File(dataset_path, "r") as root:
+        if root.attrs.get("schema_version") == 2:
+            arrays = preview_arrays(root)
+            return EpisodeData(*arrays, {}, np.full(len(arrays[0]), "teleop"), int(root.attrs["frame_rate"]))
         qpos = root["/observations/qpos"][()]
         action = root["/action"][()]
         eef_pose = root["/observations/eef_pose"][()]
@@ -112,7 +120,8 @@ def load_hdf5(dataset_path):
 
 def read_episode_spec(job):
     with h5py.File(job.dataset_path, "r") as root:
-        cam_names = list(root["/observations/images"].keys())
+        cam_names = (list(v2_grid(root)["cameras"]) if root.attrs.get("schema_version") == 2
+                     else list(root["/observations/images"].keys()))
         has_depth = "/observations/images_depth" in root
 
     return EpisodeSpec(
@@ -124,6 +133,8 @@ def read_episode_spec(job):
 
 
 def _collect_labels(root):
+    if root.attrs.get("schema_version") == 2:
+        return ["teleop"]
     if "/collect" not in root:
         return []
     return [_decode_collect_label(label) for label in root["/collect"][()]]
@@ -165,8 +176,8 @@ def _validate_episode_shapes(episode):
     for name, values in frame_aligned_arrays.items():
         if values.shape[0] != num_frames:
             raise ValueError(f"{name} frame count {values.shape[0]} does not match action frame count {num_frames}")
-        if values.ndim != 2 or values.shape[1] != 14:
-            raise ValueError(f"{name} must have shape (T, 14), got {values.shape}")
+        if values.ndim != 2 or values.shape[1] not in (7, 14):
+            raise ValueError(f"{name} must have shape (T, 7 or 14), got {values.shape}")
 
     for cam_name, images in episode.image_dict.items():
         if images.shape[0] != num_frames:
@@ -285,7 +296,7 @@ def _log_static_metadata(recording, job, episode, prefix, frame_indices, collect
         f"- path: `{job.dataset_path}`",
         f"- frames: `{episode.action.shape[0]}`",
         f"- visualized frames: `{len(frame_indices)}`",
-        f"- frame_rate: `{FRAME_RATE}` Hz",
+        f"- frame_rate: `{episode.fps}` Hz",
         f"- cameras: `{', '.join(episode.image_dict.keys())}`",
         f"- qpos shape: `{episode.qpos.shape}`",
         f"- action shape: `{episode.action.shape}`",
@@ -304,7 +315,7 @@ def _log_static_metadata(recording, job, episode, prefix, frame_indices, collect
         static=True,
     )
 
-    for arm_name in ("left", "right"):
+    for arm_name in (("right",) if episode.action.shape[1] == 7 else ("left", "right")):
         _log_series_metadata(recording, _join_path(prefix, "joints", arm_name, "qpos"), ARM_STATE_NAMES)
         _log_series_metadata(recording, _join_path(prefix, "joints", arm_name, "action"), ARM_STATE_NAMES)
         _log_series_metadata(recording, _join_path(prefix, "eef", arm_name, "pose"), EEF_STATE_NAMES)
@@ -391,8 +402,8 @@ def _log_frame(recording, episode, frame_idx, elapsed_seconds, prefix):
             rr.DepthImage(images[frame_idx], meter=1000.0),
         )
 
-    for arm_name in ("left", "right"):
-        arm_slice = _arm_slice(arm_name)
+    for arm_name in (("right",) if episode.action.shape[1] == 7 else ("left", "right")):
+        arm_slice = slice(0, 7) if episode.action.shape[1] == 7 else _arm_slice(arm_name)
         recording.log(_join_path(prefix, "joints", arm_name, "qpos"), rr.Scalars(episode.qpos[frame_idx, arm_slice]))
         recording.log(_join_path(prefix, "joints", arm_name, "action"), rr.Scalars(episode.action[frame_idx, arm_slice]))
         recording.log(_join_path(prefix, "eef", arm_name, "pose"), rr.Scalars(episode.eef_pose[frame_idx, arm_slice]))
@@ -410,7 +421,7 @@ def _log_episode(recording, job, episode, prefix, collect_label):
 
     _log_static_metadata(recording, job, episode, prefix, frame_indices, collect_label)
 
-    dt = 1.0 / FRAME_RATE
+    dt = 1.0 / episode.fps
     num_frames = len(frame_indices)
     for log_idx, frame_idx in enumerate(frame_indices):
         _log_frame(
