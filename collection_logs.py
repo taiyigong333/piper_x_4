@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-CRITICAL = re.compile(r"\[(?:ERROR|FATAL)\]|Traceback \(most recent call last\)|process has died", re.I)
+CRITICAL = re.compile(r"\[(?:ERROR|FATAL)\]|Traceback \(most recent call last\)|process has died|Frames Timeout", re.I)
 
 
 # Traceback 首行可能先触发限频，仍须单独输出最后一行的具体异常。

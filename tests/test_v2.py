@@ -217,3 +217,46 @@ class TestV2(unittest.TestCase):
         episode = load_hdf5(self.path)
         _validate_episode_shapes(episode)
         np.testing.assert_array_equal(episode.image_dict["cam_high"][1], self.rgb+34)
+
+    def test_camera_preflight_and_exit(self):
+        from collection_v2 import exit_message
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        session = Session(self.args)
+        self.assertNotIn(".partial", exit_message(session))
+        session.partial = self.path.with_suffix(".partial")
+        session.partial.touch()
+        self.assertIn(str(session.partial), exit_message(session))
+        session.partial.unlink()
+        self.assertNotIn("中断", exit_message(session))
+        stamp = SimpleNamespace(sec=1, nanosec=0)
+        msg = SimpleNamespace(header=SimpleNamespace(stamp=stamp))
+        with patch("collection_v2.time.monotonic", return_value=42):
+            session.receive_image("cam_high", msg)
+            self.assertEqual(session.stale_cameras(), ["cam_right_wrist"])
+            self.assertFalse(session.cameras_ready(timeout=0))
+            session.receive_image("cam_right_wrist", msg)
+            self.assertTrue(session.cameras_ready(timeout=0))
+        with patch("collection_v2.time.monotonic", return_value=44):
+            self.assertFalse(session.cameras_ready(timeout=0))
+
+    def test_image_subscription(self):
+        from sensor_msgs.msg import Image
+        from rclpy.qos import ReliabilityPolicy
+        node = Mock()
+        Session(self.args).subscribe(node)
+        qos = [c.args[-1] for c in node.create_subscription.call_args_list if c.args[0] == Image]
+        self.assertEqual(len(qos), 2)
+        self.assertTrue(all(q.reliability == ReliabilityPolicy.RELIABLE for q in qos))
+
+    def test_independent_metadata(self):
+        from collect_data.compare_camera_v2 import inspect_rgb
+        import json
+        self.sample()
+        with h5py.File(self.path, "r+") as f:
+            group = f.create_group("raw/metadata/cam_high")
+            group["timestamp_ns"] = np.r_[f["raw/cameras/cam_high/timestamp_ns"][:], T+175*MS]
+            group["json_data"] = [json.dumps(dict(frame_number=i)) for i in range(6)]
+            text = inspect_rgb(f, "cam_high", True)
+            self.assertIn("帧号缺口 0 有元数据无图 1", text)
+            self.assertIn("完全重复像素帧 0", text)

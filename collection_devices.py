@@ -95,8 +95,12 @@ def recording_devices(args, node, logs=None, *, right_can=None):
         if right_can is not None:
             # launch 和原始 CAN 监听必须指向同一适配器。
             overrides["right"]["can_port"] = right_can
+        cameras = {role: {"profile": value} for role, value in profiles.items()}
+        if getattr(args, "schema_version", 1) == 2:
+            for camera in cameras.values():
+                camera["ros_parameters"] = {"color_qos": "DEFAULT"}
         config.write_text(yaml.safe_dump({
-            "cameras": {role: {"profile": value} for role, value in profiles.items()},
+            "cameras": cameras,
             "arms": overrides,
         }))
         selection = "all" if args.side == "both" else args.side
@@ -130,6 +134,8 @@ def recording_devices(args, node, logs=None, *, right_can=None):
                 time.sleep(.2)
             yield
         finally:
+            if getattr(args, "schema_version", 1) == 2:
+                print("正在关闭本次启动的相机和只读机械臂节点…", flush=True)
             if logs:
                 logs.stopping.set()
             # 只关闭本次创建的 launch，让它负责清理自己的子进程。
