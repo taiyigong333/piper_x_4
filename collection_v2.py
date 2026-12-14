@@ -21,7 +21,7 @@ from pyAgxArm import ArmModel
 from pyAgxArm.utiles.mdh_kinematics import get_mdh
 
 from can_recorder import CanReader, counters
-from collection_devices import recording_devices, device_settings
+from collection_devices import recording_devices, device_settings, resolve_can_port
 from collection_timing import IdleStop, stamp_ns
 from episode_alignment import alignment
 from hdf5_layout import ARM_SIDES
@@ -53,6 +53,7 @@ class Session:
             self.writer, self.ready = writer, now
             self.start = None if self.args.start_on_motion else now
             self.trigger = "manual"
+            self.last_can_rx = now
             self.pending = deque(maxlen=16384)
             self.anchors, self.packet, self.positions = {}, {}, {}
             self.idle, self.stop = IdleStop(self.args), False
@@ -68,6 +69,8 @@ class Session:
             if not self.writer:
                 return
             ns = row["timestamp_ns"]
+            if key.startswith("can/"):
+                self.last_can_rx = row["receive_ns"]
             if self.start is None:
                 if min(row.get("subframe_ns", [ns])) < self.ready:
                     return
@@ -157,6 +160,10 @@ def record(session, executor, keyboard, directory, index, config, interfaces):
                 break
             if time.monotonic()-last > 2:
                 last = time.monotonic()
+                if interfaces and time.time_ns()-session.last_can_rx >= 2_000_000_000:
+                    print(f"最近 2 秒 {interfaces[0]} 无 CAN 报文，请检查右侧主从臂供电、接线及总线连接", flush=True)
+                elif session.start is None:
+                    print("等待右侧主臂关节或夹爪运动触发", flush=True)
                 print(f"已写入 {sum(writer.written.values())} 条，队列 {writer.queue.qsize()}，"
                       f"图像 {dict(writer.encoded)}", flush=True)
             time.sleep(.01)
@@ -211,6 +218,12 @@ def run_v2(args, directory, logs, keyboard, next_index):
     config = configuration(args)
     if args.side != "right":
         raise ValueError("V2 仅右侧")
+    # 仅在现场启动时解析设备，离线重建和压力测试不依赖 USB。
+    serial = load_config("arms").get("v2_right_can_serial")
+    arm = config["arms"]["right"]
+    port = resolve_can_port(arm["can_port"], serial)
+    arm["can_port"] = port
+    config["v2_right_can_serial"] = serial
     interfaces = [a["can_port"] for a in config["arms"].values()] if args.record_raw_can else []
     if len(set(interfaces)) != len(interfaces):
         raise ValueError("左右 CAN 接口重复")
@@ -224,7 +237,7 @@ def run_v2(args, directory, logs, keyboard, next_index):
             session.subscribe(node)
             executor = BackgroundExecutor(node)
             stack.callback(executor.close)
-            stack.enter_context(recording_devices(args, node, logs))
+            stack.enter_context(recording_devices(args, node, logs, right_can=port))
             for interface in interfaces:
                 stack.callback(CanReader(interface, session.accept, session.fail).close)
             keyboard.setup()

@@ -27,3 +27,32 @@ class DeviceOptionsTest(unittest.TestCase):
         args = get_arguments(["--task_name", "demo_right"])
         with recording_devices(args, None):
             self.assertTrue(args.record_raw)
+
+    def test_v2_serial_mapping(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from collection_devices import resolve_can_port
+
+        with tempfile.TemporaryDirectory() as folder, patch("collection_devices.subprocess.check_output") as query:
+            base = Path(folder)
+            links = []
+            for name, serial in (("can0", "0012"), ("can1", "0034")):
+                (base/name/"device").mkdir(parents=True)
+                (base/name/"serial").write_text(serial+"\n")
+                links.append(dict(ifname=name, flags=["UP"], linkinfo=dict(
+                    info_data=dict(state="ERROR-ACTIVE", bittiming=dict(bitrate=1000000)))))
+            query.return_value = json.dumps(links)
+            self.assertEqual(resolve_can_port("can1", "0012", sys_net=base), "can0")
+            self.assertEqual(resolve_can_port("can1", sys_net=base), "can1")
+            with self.assertRaisesRegex(RuntimeError, "匹配失败"):
+                resolve_can_port("can1", "missing", sys_net=base)
+            links[0]["flags"] = []
+            query.return_value = json.dumps(links)
+            with self.assertRaisesRegex(RuntimeError, "DOWN"):
+                resolve_can_port("can1", "0012", sys_net=base)
+            links[0]["flags"] = ["UP"]
+            links[0]["linkinfo"]["info_data"]["bittiming"]["bitrate"] = 500000
+            query.return_value = json.dumps(links)
+            with self.assertRaisesRegex(RuntimeError, "1 Mbps"):
+                resolve_can_port("can1", "0012", sys_net=base)

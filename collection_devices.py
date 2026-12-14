@@ -1,4 +1,5 @@
 """按需启动只读采集设备，复用原 launch 的 config 覆盖机制。"""
+import json
 import os
 import re
 import signal
@@ -42,8 +43,40 @@ def validate_devices(parser, args):
         parser.error("一键启动仅支持只读采集，请关闭回零和恢复服务")
 
 
+def resolve_can_port(configured, serial=None, *, sys_net=Path("/sys/class/net")):
+    """只读核对 V2 右侧设备，不能把唯一在线的适配器直接当成右侧。"""
+    links = json.loads(subprocess.check_output(
+        ["ip", "-j", "-details", "link", "show", "type", "can"], text=True))
+    candidates = []
+    for link in links:
+        name = link["ifname"]
+        if serial:
+            try:
+                actual = (sys_net/name/"device"/".."/"serial").read_text().strip()
+            except FileNotFoundError:
+                continue
+            if actual == serial:
+                candidates.append(link)
+        elif name == configured:
+            candidates.append(link)
+    if len(candidates) != 1:
+        names = [item["ifname"] for item in links]
+        raise RuntimeError(f"右侧 CAN 匹配失败，配置 {configured}，序列号 {serial}，当前接口 {names}。"
+                           "请检查 USB 接线和 config/local/arms.yaml 的 v2_right_can_serial")
+    link = candidates[0]
+    name = link["ifname"]
+    info = link["linkinfo"]["info_data"]
+    if "UP" not in link["flags"]:
+        raise RuntimeError(f"右侧 {name} 处于 DOWN。核对适配器后执行 sudo ip link set {name} up type can bitrate 1000000")
+    bitrate = info.get("bittiming", {}).get("bitrate")
+    if bitrate != 1_000_000 or info.get("state") in ("BUS-OFF", "STOPPED"):
+        raise RuntimeError(f"右侧 {name} 需要 1 Mbps，当前速率 {bitrate}，状态 {info.get('state')}")
+    print(f"V2 右侧 CAN 实际接口 {name}，配置 {configured}，序列号 {serial}，1 Mbps", flush=True)
+    return name
+
+
 @contextmanager
-def recording_devices(args, node, logs=None):
+def recording_devices(args, node, logs=None, *, right_can=None):
     if not args.start_devices:
         yield
         return
@@ -61,9 +94,13 @@ def recording_devices(args, node, logs=None):
     with tempfile.TemporaryDirectory(prefix="piper-collect-") as directory:
         # 配置由启动文件再次与本地设置合并，保留相机序列号、曝光和固件。
         config = Path(directory) / "override.yaml"
+        overrides = {side: {"publish_hz": hz} for side, hz in rates.items()}
+        if right_can is not None:
+            # launch 和原始 CAN 监听必须指向同一适配器。
+            overrides["right"]["can_port"] = right_can
         config.write_text(yaml.safe_dump({
             "cameras": {role: {"profile": value} for role, value in profiles.items()},
-            "arms": {side: {"publish_hz": hz} for side, hz in rates.items()},
+            "arms": overrides,
         }))
         selection = "all" if args.side == "both" else args.side
         commands = [
