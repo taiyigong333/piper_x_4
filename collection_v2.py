@@ -13,6 +13,7 @@ from uuid import uuid4
 import h5py
 import numpy as np
 import rclpy
+from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import Image, CameraInfo
 from std_msgs.msg import String
@@ -272,7 +273,9 @@ def run_v2(args, directory, logs, keyboard, next_index):
         raise ValueError("左右 CAN 接口重复")
     index = args.episode_idx or next_index(directory)
     session = Session(args)
-    rclpy.init()
+    # Ctrl+C 交给 Python 主线程，先由 ExitStack 停止订阅线程，再关闭 ROS 上下文。
+    # 保留 ROS 的 SIGTERM 处理，避免改变进程管理器的停止行为。
+    rclpy.init(signal_handler_options=SignalHandlerOptions.SIGTERM)
     try:
         with ExitStack() as stack:
             node = rclpy.create_node("piper_collect_v2")

@@ -1,6 +1,8 @@
 # 右侧采集交接 · 2026-12-14
 
-[可靠传输后六段复核](../04-测试与验证/实测记录/2026-12-14_可靠传输后六段复核.md)。图像无内部缺帧。三段存在 SDK 跨周期快照，导出前先在副本按原始 CAN 复核重建，同步核查动作延迟。待处理 Ctrl+C 与 ROS 执行器关闭竞态。
+[可靠传输后六段复核](../04-测试与验证/实测记录/2026-12-14_可靠传输后六段复核.md)。图像无内部缺帧。用户接受本批误差，允许 SDK 跨周期快照，保留现有逻辑。历史报告的重建建议不作为导出条件。
+
+[正式采集六组](../02-采集与使用/数据采集.md#v2-旋转红方块正式采集) 使用 config/rotating_red_square_v2/，60→30 Hz，独立输出。V2 仅让 rclpy 接管 SIGTERM，Ctrl+C 由 Python 主线程依序关闭订阅、节点和上下文。55 项测试通过，使用真实 ROS 和模拟设备在等待回车时发 SIGINT 10 次，均正常退出。尚未连接设备复测。
 
 [三档实录质量与传输修复](../04-测试与验证/实测记录/2026-12-14_右侧三档实录与传输诊断.md)。V2 图像改为 RELIABLE 订阅。回车后检查两路是否都在出 RGB，最多等待 5 秒，缺流时提示并返回准备，不创建空段。若用外部节点，请确认彩色发布支持可靠传输。空格后先排空编码与写盘，按 s 后计算 FK、对齐并发布文件。看到“已保存”或“已隔离”再 Ctrl+C 可正常退出。若在保存期间退出，检查提示的实际临时文件路径。使用 `python collect_data/compare_camera_v2.py --verify-pixels` 检查每段每路完全重复的图像，区分元数据断号与有元数据却没有 RGB。
 
@@ -14,4 +16,4 @@
 
 服务器 /home/cv/gcj/new/projectt/data_collect/code，origin 为 taiyigong333/piper_x_4。复核 git status -sb、git log -1。保留现场 config/local。主流程 collect_data/collect_data.py → collection_v2.Session → raw_recorder.Recorder → episode_alignment.alignment → hdf5_layout。设备源在 piper_ws/src/piper/scripts，CAN 仅读，时间对照和收尾见 episode_quality。旧的 ros_operator、episode_signals 仍服务 V1，其从臂补值规则不适用于 V2。
 
-加载 source scripts/ros_env.sh 后运行 python -m unittest discover -s tests -v。可靠传输后已完成六段复测，优先处理跨周期快照。确认曝光时钟映射，核对六轴和夹爪停发恢复时的独立序号、健康状态和按段清零。只有实机测试通过后再考虑切换旧任务。无需回写旧 HDF5。
+加载 source scripts/ros_env.sh 后运行 python -m unittest discover -s tests -v。可靠传输后已完成六段复测，现场下一步验证正式分组保存和退出。确认曝光时钟映射，核对六轴和夹爪停发恢复时的独立序号、健康状态和按段清零。只有实机测试通过后再考虑切换旧任务。无需回写旧 HDF5。

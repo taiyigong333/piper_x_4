@@ -1,0 +1,20 @@
+# 转盘由现场设置，方向和速度只作标签。
+schema_version: 2
+task_name: rotating_red_square_v2
+subdir: "cw/fast"
+comment: "顺时针，高速，30°/s"
+language_instruction: "grasp the rotating red square"
+dataset_dir: datasets
+side: right
+restore_before_recording: false
+fix_zero: none
+start_devices: true
+start_on_motion: true
+stop_on_idle: false
+record_raw: true
+record_raw_can: true
+use_depth_image: false
+resolution: "640x480"
+camera_fps: 60
+frame_rate: 30
+camera_tolerance_ms: 10.0
