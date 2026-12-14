@@ -80,3 +80,13 @@ class LogTest(unittest.TestCase):
             self.assertNotIn("\033", text)
             self.assertIn("RuntimeError: 模拟失败", text)
             self.assertRegex(text, r"^\d{4}-\d\d-\d\dT")
+
+    def test_exception_after_traceback(self):
+        reason = "ValueError: Device 'can1' does not exist."
+        stream = io.StringIO("Traceback (most recent call last):\n[arm-1] " + reason + "\n")
+        terminal = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(terminal):
+            with collection_session(tmp) as logs:
+                logs.drain("arm", SimpleNamespace(stdout=stream))
+            self.assertIn(reason, terminal.getvalue())
+            self.assertIn(reason, (logs.directory/"arm.log").read_text())

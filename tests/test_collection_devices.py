@@ -28,7 +28,7 @@ class DeviceOptionsTest(unittest.TestCase):
         with recording_devices(args, None):
             self.assertTrue(args.record_raw)
 
-    def test_v2_serial_mapping(self):
+    def test_v2_fixed_interface(self):
         import json
         import tempfile
         from pathlib import Path
@@ -43,16 +43,18 @@ class DeviceOptionsTest(unittest.TestCase):
                 links.append(dict(ifname=name, flags=["UP"], linkinfo=dict(
                     info_data=dict(state="ERROR-ACTIVE", bittiming=dict(bitrate=1000000)))))
             query.return_value = json.dumps(links)
-            self.assertEqual(resolve_can_port("can1", "0012", sys_net=base), "can0")
-            self.assertEqual(resolve_can_port("can1", sys_net=base), "can1")
-            with self.assertRaisesRegex(RuntimeError, "匹配失败"):
-                resolve_can_port("can1", "missing", sys_net=base)
+            self.assertEqual(resolve_can_port("can1", "0034", sys_net=base), "can1")
+            with self.assertRaisesRegex(RuntimeError, "序列号不符"):
+                resolve_can_port("can1", "0012", sys_net=base)
+            query.return_value = json.dumps(links[:1])
+            with self.assertRaisesRegex(ValueError, "Device 'can1' does not exist.*can0 UP"):
+                resolve_can_port("can1", "0012", sys_net=base)
             links[0]["flags"] = []
             query.return_value = json.dumps(links)
             with self.assertRaisesRegex(RuntimeError, "DOWN"):
-                resolve_can_port("can1", "0012", sys_net=base)
+                resolve_can_port("can0", "0012", sys_net=base)
             links[0]["flags"] = ["UP"]
             links[0]["linkinfo"]["info_data"]["bittiming"]["bitrate"] = 500000
             query.return_value = json.dumps(links)
             with self.assertRaisesRegex(RuntimeError, "1 Mbps"):
-                resolve_can_port("can1", "0012", sys_net=base)
+                resolve_can_port("can0", "0012", sys_net=base)

@@ -12,6 +12,10 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 CRITICAL = re.compile(r"\[(?:ERROR|FATAL)\]|Traceback \(most recent call last\)|process has died", re.I)
 
 
+# Traceback 首行可能先触发限频，仍须单独输出最后一行的具体异常。
+EXCEPTION_LINE = re.compile(r"(?:^|\] )(?:[\w.]+Error|[\w.]*Exception): ")
+
+
 class Console:
     """保持原终端即时输出，按行给日志加时间，避免颜色控制码进入文件。"""
 
@@ -114,7 +118,10 @@ class Session:
         with proc.stdout as stream:
             for line in stream:
                 self.record(source, line)
-                if (not self.stopping.is_set() and CRITICAL.search(ANSI.sub("", line))
+                clean = ANSI.sub("", line).strip()
+                if EXCEPTION_LINE.search(clean):
+                    print(f"设备异常 · {source}.log · {clean}", flush=True)
+                elif (not self.stopping.is_set() and CRITICAL.search(clean)
                         and time.monotonic() - last_notice > 5):
                     print(f"\n设备报错 · 请查看 {source}.log · {ANSI.sub('', line).strip()[:150]}", flush=True)
                     last_notice = time.monotonic()

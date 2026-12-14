@@ -47,24 +47,21 @@ def resolve_can_port(configured, serial=None, *, sys_net=Path("/sys/class/net"))
     """只读核对 V2 右侧设备，不能把唯一在线的适配器直接当成右侧。"""
     links = json.loads(subprocess.check_output(
         ["ip", "-j", "-details", "link", "show", "type", "can"], text=True))
-    candidates = []
-    for link in links:
-        name = link["ifname"]
-        if serial:
-            try:
-                actual = (sys_net/name/"device"/".."/"serial").read_text().strip()
-            except FileNotFoundError:
-                continue
-            if actual == serial:
-                candidates.append(link)
-        elif name == configured:
-            candidates.append(link)
-    if len(candidates) != 1:
-        names = [item["ifname"] for item in links]
-        raise RuntimeError(f"右侧 CAN 匹配失败，配置 {configured}，序列号 {serial}，当前接口 {names}。"
-                           "请检查 USB 接线和 config/local/arms.yaml 的 v2_right_can_serial")
-    link = candidates[0]
+    # 固定按配置选口。序列号只核对身份，禁止自动切到其他总线。
+    link = next((row for row in links if row["ifname"] == configured), None)
+    if link is None:
+        states = ", ".join(row["ifname"] + (" UP" if "UP" in row["flags"] else " DOWN")
+                           for row in links) or "无"
+        raise ValueError(f"Device '{configured}' does not exist. 右侧 CAN 接口不存在，"
+                         f"当前接口：{states}。请执行 ip -details link show type can 核对。")
     name = link["ifname"]
+    if serial:
+        try:
+            actual = (sys_net/name/"device"/".."/"serial").read_text().strip()
+        except FileNotFoundError:
+            actual = "无法读取"
+        if actual != serial:
+            raise RuntimeError(f"右侧 {name} 序列号不符，预期 {serial}，实际 {actual}。请核对 USB 接线。")
     info = link["linkinfo"]["info_data"]
     if "UP" not in link["flags"]:
         raise RuntimeError(f"右侧 {name} 处于 DOWN。核对适配器后执行 sudo ip link set {name} up type can bitrate 1000000")
