@@ -120,6 +120,21 @@ class TestV2(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             Recorder(self.path, configuration(self.args), 1, 2, 1).close()
 
+    def test_preview_missing_grid(self):
+        import cv2
+        from collect_data.view_episodes import describe, image_bytes
+        self.sample()
+        with h5py.File(self.path) as f:
+            timing = describe(f)["timing"]
+            self.assertEqual(timing["grid_hz"], 30)
+            self.assertIn(3, timing["invalid"])
+            self.assertIn("cam_high 网格无匹配图像", timing["issues"][3])
+            jpeg = image_bytes(f, "images/cam_high", 3)
+            self.assertEqual(cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1).shape, self.rgb.shape)
+            # 预览占位不能进入训练数据。
+            with self.assertRaises(IndexError):
+                read_image(f, "cam_high", 3)
+
     def test_tools(self):
         import json
         from collect_data.view_episodes import describe, image_bytes, adjacent_duplicates

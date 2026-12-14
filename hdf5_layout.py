@@ -158,6 +158,14 @@ def episode_view(root):
     return EpisodeView(root) if root.attrs.get("schema_version") == 2 else root
 
 
+def missing_preview(shape):
+    """只供查看器和视频预览使用，训练读取仍拒绝无效网格。"""
+    import cv2
+    import numpy as np
+    blank = np.zeros(shape, dtype=np.uint8)
+    return cv2.putText(blank, "MISSING", (12, 35), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 90, 90), 2)
+
+
 class PreviewImages:
     """视频/Rerun 逐帧读取。缺帧显示带有提示的占位图，仅供预览。"""
     ndim = 4
@@ -170,10 +178,7 @@ class PreviewImages:
     def __getitem__(self, index):
         import h5py
         if not self.valid[index]:
-            import cv2
-            import numpy as np
-            blank = np.zeros(self.shape[1:], dtype=np.uint8)
-            return cv2.putText(blank, "MISSING", (12, 35), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 90, 90), 2)
+            return missing_preview(self.shape[1:])
         with h5py.File(self.path) as root:
             return read_image(root, self.name, index)
 

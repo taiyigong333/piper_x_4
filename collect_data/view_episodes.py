@@ -11,7 +11,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hdf5_layout import episode_view, v2_grid, ARM_SIDES, ARM_WIDTH, read_episode_metadata, read_episode_side
+from hdf5_layout import episode_view, missing_preview, v2_grid, ARM_SIDES, ARM_WIDTH, read_episode_metadata, read_episode_side
 
 
 FIELDS = {
@@ -70,6 +70,7 @@ def timeline(file):
                   unchanged=unchanged.tolist(), invalid=np.flatnonzero(invalid).tolist(),
                   issues={}, gaps=[], ms=None, dt=None, offsets={})
     if file.attrs.get("schema_version") == 2:
+        result["grid_hz"] = int(file.attrs["frame_rate"])
         grid = v2_grid(file.root)
         ts = grid["timestamps_ns"][:]
         result["ms"] = ((ts[:-1]-ts[0])/1e6).tolist()
@@ -79,7 +80,7 @@ def timeline(file):
             good = stream["valid"][:-1]
             result["offsets"][name] = np.where(good, stream["offset_ns"][:-1]/1e6, None).tolist()
             for i in np.flatnonzero(~good):
-                result["issues"].setdefault(int(i), []).append(name+" 缺帧")
+                result["issues"].setdefault(int(i), []).append(name+" 网格无匹配图像")
         return result
     if "timestamps/img_front" not in file:
         return result
@@ -201,7 +202,13 @@ def image_bytes(file, camera, index):
         raise ValueError("未知相机组")
     if isinstance(file, h5py.File):
         file = episode_view(file)
-    frame = file[f"observations/{group}/{name}"][index]
+    ds = file[f"observations/{group}/{name}"]
+    # 首点常只有一路匹配，保留另一幅图和当前读数。真实解码错误仍向上报告。
+    if (file.attrs.get("schema_version") == 2 and 0 <= index < len(ds)
+            and not v2_grid(file.root)["cameras/"+name+"/valid"][index]):
+        frame = missing_preview(ds.shape[1:])
+    else:
+        frame = ds[index]
     if group == "images_depth":
         # 深度仅作预览，逐帧按有效深度范围着色。
         valid = frame > 0
