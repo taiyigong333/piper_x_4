@@ -13,9 +13,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from collect_data import get_arguments
 from collection_v2 import configuration
-from image_codec import decode
-from raw_recorder import Recorder
-from episode_alignment import alignment
+from piper_v2.image_codec import decode
+from piper_v2.raw_recorder import Recorder
+from piper_v2.episode_alignment import alignment
 
 
 def main():

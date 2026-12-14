@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hdf5_layout import v2_grid, read_image, valid_segments
-from episode_quality import distribution
+from piper_v2.episode_quality import distribution
 
 
 def report(root, verify_images=False):
@@ -35,7 +35,7 @@ def report(root, verify_images=False):
         good = group["valid"][:]
         result[name]["abs_offset_ms"] = distribution(abs(group["offset_ns"][:][good])/1e6)
         if verify_images:
-            from image_codec import decode
+            from piper_v2.image_codec import decode
             raw = root["raw/cameras/"+name]
             for i in range(len(raw["timestamp_ns"])):
                 decode(raw, i)

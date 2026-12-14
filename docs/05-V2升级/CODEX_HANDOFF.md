@@ -1,5 +1,7 @@
 # 右侧采集交接 · 2026-12-14
 
+[双相机实机回读](../04-测试与验证/实测记录/2026-12-14_V2相机参数复核.md)。指定 JSON 的 24 项成像参数已在正式 60 FPS 档回读通过，未启动机械臂。58 项回归通过，10 份配置解析结果保持一致。下一次正式示教核对右腕画面和新文件的 camera_overrides。
+
 [V2 查看器](../02-采集与使用/数据查看与转换.md#v2-数据查看器) 已修复缺图引起的 HTTP 400。六条测试实录通过首、中、末行双路图像与关节动作抽查，时间轴无效点与掩码一致。56 项回归测试通过。下一步在正式分组上检查浏览器播放、保存后退出与[分组导出](../02-采集与使用/数据查看与转换.md#正式分组检查与导出)。
 
 [可靠传输后六段复核](../04-测试与验证/实测记录/2026-12-14_可靠传输后六段复核.md)。图像无内部缺帧。用户接受本批误差，允许 SDK 跨周期快照，保留现有逻辑。历史报告的重建建议不作为导出条件。
@@ -16,6 +18,21 @@
 
 本次范围以用户最新要求为准，仅主视角、右腕、右主从臂。不上线双臂 V2。旧任务保留 V1，通用测试入口为 config/collection_v2.yaml。先阅读[用法与字段](../03-数据规范/V2右侧采集.md)、[离线结果](../04-测试与验证/实测记录/2026-12-14_V2右侧离线.md)和[待测方案](../04-测试与验证/测试方案/2026-12-14_V2右侧.md)。
 
-服务器 /home/cv/gcj/new/projectt/data_collect/code，origin 为 taiyigong333/piper_x_4。复核 git status -sb、git log -1。保留现场 config/local。主流程 collect_data/collect_data.py → collection_v2.Session → raw_recorder.Recorder → episode_alignment.alignment → hdf5_layout。设备源在 piper_ws/src/piper/scripts，CAN 仅读，时间对照和收尾见 episode_quality。旧的 ros_operator、episode_signals 仍服务 V1，其从臂补值规则不适用于 V2。
+服务器 /home/cv/gcj/new/projectt/data_collect/code，origin 为 taiyigong333/piper_x_4。复核 git status -sb、git log -1。保留现场 config/local。设备源在 piper_ws/src/piper/scripts，CAN 仅读。旧的 ros_operator、episode_signals 仍服务 V1，其从臂补值规则不适用于 V2。
 
 加载 source scripts/ros_env.sh 后运行 python -m unittest discover -s tests -v。可靠传输后已完成六段复测，现场下一步验证正式分组保存和退出。确认曝光时钟映射，核对六轴和夹爪停发恢复时的独立序号、健康状态和按段清零。只有实机测试通过后再考虑切换旧任务。无需回写旧 HDF5。
+
+## 右侧 V2 代码与配置
+
+|需要修改的内容|入口|
+|---|---|
+|六个方向与速度标签| `config/rotating_red_square_v2/*.yaml`，保留原启动命令 |
+|正式采集共用参数和指令| `config/tasks.yaml` 的 `rotating_red_square_v2`，显式命令行覆盖优先 |
+|设备身份、成像和频率| `config/cameras.yaml` 及本地覆盖选择设备，`config/cameras_v2.yaml` 管理成像，任务配置选择 FPS 和网格 |
+|启动和保存流程| `collect_data/collect_data.py` → `collection_v2.py`，设备启动共用 `collection_devices.py` |
+|订阅和触发| `piper_v2/session.py`。只读 CAN 接收在 `piper_v2/can_recorder.py` |
+|异步写盘和无损压缩| `piper_v2/raw_recorder.py`、`piper_v2/image_codec.py` |
+|网格对齐和质量统计| `piper_v2/episode_alignment.py`、`piper_v2/episode_quality.py` |
+|查看及训练读取| `hdf5_layout.py`，查看入口 `collect_data/view_episodes.py`，转换入口 `convert_data/convert_v2.py` |
+
+外部 Python 脚本若直接导入原根目录的五个内部模块，需要加 `piper_v2.` 前缀，例如 `from piper_v2.image_codec import decode`。采集入口、HDF5 结构和历史数据路径保持不变。

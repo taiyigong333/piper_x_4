@@ -103,7 +103,7 @@ def v2_arrays(root):
 def read_image(root, camera, index):
     if root.attrs.get("schema_version") != 2:
         return root["observations/images/"+camera][index]
-    from image_codec import decode
+    from piper_v2.image_codec import decode
     group = v2_grid(root)["cameras/"+camera]
     if index < 0 or index >= len(group["valid"]) or not group["valid"][index]:
         raise IndexError("网格无有效图像")

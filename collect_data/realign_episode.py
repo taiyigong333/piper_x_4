@@ -6,7 +6,7 @@ import sys
 import h5py
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from episode_alignment import alignment
+from piper_v2.episode_alignment import alignment
 
 
 def rebuild(source, target, hz):

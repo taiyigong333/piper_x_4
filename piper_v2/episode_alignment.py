@@ -6,7 +6,7 @@ import numpy as np
 from pyAgxArm.utiles.mdh_kinematics import fk_from_mdh
 
 from hdf5_layout import ARM_SIDES
-from episode_quality import camera_quality, fk_quality, settling
+from piper_v2.episode_quality import camera_quality, fk_quality, settling
 
 
 def grid(start, end, hz):

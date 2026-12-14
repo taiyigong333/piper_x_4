@@ -32,6 +32,18 @@ def device_settings(args):
     return profiles, rates
 
 
+def camera_overrides(args, profiles):
+    """生成 launch 使用的相机覆盖项，同时供 HDF5 保存同一份请求。"""
+    cameras = {role: {"profile": value} for role, value in profiles.items()}
+    if getattr(args, "schema_version", 1) == 2:
+        # 显式按角色选取。当前右腕与旧工位左腕均为 D405，不能继承左侧的配置。
+        preset = load_config("cameras_v2")
+        for role, camera in cameras.items():
+            params = preset["cameras"][role]["ros_parameters"]
+            camera["ros_parameters"] = dict(params, color_qos="DEFAULT")
+    return cameras
+
+
 def validate_devices(parser, args):
     if args.resolution and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", args.resolution):
         parser.error("--resolution 格式应为 宽x高，例如 640x480")
@@ -73,7 +85,7 @@ def resolve_can_port(configured, serial=None, *, sys_net=Path("/sys/class/net"))
 
 
 @contextmanager
-def recording_devices(args, node, logs=None, *, right_can=None):
+def recording_devices(args, node, logs=None, *, right_can=None, camera_config=None):
     if not args.start_devices:
         yield
         return
@@ -95,10 +107,7 @@ def recording_devices(args, node, logs=None, *, right_can=None):
         if right_can is not None:
             # launch 和原始 CAN 监听必须指向同一适配器。
             overrides["right"]["can_port"] = right_can
-        cameras = {role: {"profile": value} for role, value in profiles.items()}
-        if getattr(args, "schema_version", 1) == 2:
-            for camera in cameras.values():
-                camera["ros_parameters"] = {"color_qos": "DEFAULT"}
+        cameras = camera_config if camera_config is not None else camera_overrides(args, profiles)
         config.write_text(yaml.safe_dump({
             "cameras": cameras,
             "arms": overrides,

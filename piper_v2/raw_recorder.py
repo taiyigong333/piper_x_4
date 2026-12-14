@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import h5py
 import numpy as np
 
-from image_codec import encode
+from piper_v2.image_codec import encode
 
 
 def append(group, key, values):
@@ -112,7 +112,7 @@ class Recorder:
             append(group, "bytes", np.concatenate(blocks))
             append(group, "offsets", offset + np.cumsum([len(b) for b in blocks]))
         if key.endswith("/follower/pose"):
-            from episode_alignment import quaternion
+            from piper_v2.episode_alignment import quaternion
             append(group, "eef_quat", quaternion(np.array([r["eef_euler"] for r in rows])))
         for field in rows[0]:
             append(group, field, [r[field] for r in rows])

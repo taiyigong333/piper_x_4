@@ -1,0 +1,33 @@
+# V2 自动启动时覆盖两路 RGB 成像选项，档位由采集任务指定。
+# 按 RealSense ROS 驱动类型保存，白平衡为浮点，自动开关为布尔值。
+source: d405_d435i_2026_10_7.json
+source_sha256: 872b876bd3de04c6e6d17b94db2e8a3ee9b27201ac06a5d110dd59848bb5ed99
+cameras:
+  front:
+    ros_parameters:
+      rgb_camera.exposure: 150
+      rgb_camera.white_balance: 4600.0
+      rgb_camera.enable_auto_exposure: false
+      rgb_camera.enable_auto_white_balance: false
+      rgb_camera.gain: 48
+      rgb_camera.brightness: 0
+      rgb_camera.contrast: 50
+      rgb_camera.saturation: 64
+      rgb_camera.sharpness: 50
+      rgb_camera.gamma: 300
+      rgb_camera.hue: 0
+      rgb_camera.power_line_frequency: 3
+  right:
+    ros_parameters:
+      depth_module.exposure: 4000
+      depth_module.white_balance: 4600.0
+      depth_module.enable_auto_exposure: false
+      depth_module.enable_auto_white_balance: false
+      depth_module.gain: 64
+      depth_module.brightness: 0
+      depth_module.contrast: 50
+      depth_module.saturation: 64
+      depth_module.sharpness: 49
+      depth_module.gamma: 300
+      depth_module.hue: 0
+      depth_module.power_line_frequency: 3

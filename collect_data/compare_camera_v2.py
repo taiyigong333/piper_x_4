@@ -28,7 +28,7 @@ def inspect_rgb(root, name, verify_pixels):
         missing = int((~np.isin(ts, rgb)).sum())
         text = f"原始元数据 {len(ts)} 帧号缺口 {gaps} 有元数据无图 {missing}"
     if verify_pixels and camera is not None:
-        from image_codec import decode
+        from piper_v2.image_codec import decode
         # 解码后逐帧按完整 RGB 内容查重，不用缩略图或有损编码比较。
         seen = set()
         n = len(camera["timestamp_ns"])

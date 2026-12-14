@@ -4,6 +4,8 @@
 
 右侧 can1，主视角和右腕各 60 Hz，训练网格 30 Hz。正式配置在 `config/rotating_red_square_v2/`，六组独立编号。
 
+[代码与配置分工](docs/05-V2升级/CODEX_HANDOFF.md#右侧-v2-代码与配置) · [V2 手动成像参数复核](docs/04-测试与验证/实测记录/2026-12-14_V2相机参数复核.md)
+
 [右侧 V2 三档频率测试](docs/02-采集与使用/数据采集.md#v2-右侧双相机三档频率测试) · 30→30、60→60、60→30 Hz，使用 config/camera_test_v2/，结果用 collect_data/compare_camera_v2.py 汇总。
 
 [右侧录制到 Dataset v2.1](docs/02-采集与使用/数据采集.md#右侧双相机录制与导出) · [转换和回读](docs/02-采集与使用/数据查看与转换.md#右侧-v2-导出与回读) · [独立环境](docs/01-部署与设备/环境与配置.md#lerobot-dataset-v21-环境)

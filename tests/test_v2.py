@@ -11,9 +11,9 @@ import numpy as np
 
 from collect_data.collect_data import get_arguments
 from collection_v2 import Session, configuration
-from episode_alignment import alignment, grid, match
+from piper_v2.episode_alignment import alignment, grid, match
 from hdf5_layout import read_image, v2_arrays, valid_segments
-from raw_recorder import Recorder
+from piper_v2.raw_recorder import Recorder
 
 T = 1700000000000000000
 MS = 1000000
@@ -246,13 +246,13 @@ class TestV2(unittest.TestCase):
         self.assertNotIn("中断", exit_message(session))
         stamp = SimpleNamespace(sec=1, nanosec=0)
         msg = SimpleNamespace(header=SimpleNamespace(stamp=stamp))
-        with patch("collection_v2.time.monotonic", return_value=42):
+        with patch("piper_v2.session.time.monotonic", return_value=42):
             session.receive_image("cam_high", msg)
             self.assertEqual(session.stale_cameras(), ["cam_right_wrist"])
             self.assertFalse(session.cameras_ready(timeout=0))
             session.receive_image("cam_right_wrist", msg)
             self.assertTrue(session.cameras_ready(timeout=0))
-        with patch("collection_v2.time.monotonic", return_value=44):
+        with patch("piper_v2.session.time.monotonic", return_value=44):
             self.assertFalse(session.cameras_ready(timeout=0))
 
     def test_image_subscription(self):

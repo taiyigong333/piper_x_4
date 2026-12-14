@@ -9,12 +9,43 @@ import numpy as np
 from collect_data.collect_data import get_arguments
 from collect_data.compare_camera_v2 import summarize
 from collection_v2 import configuration
-from episode_alignment import alignment
+from piper_v2.episode_alignment import alignment
 from piper_config import episode_directory
-from raw_recorder import Recorder
+from piper_v2.raw_recorder import Recorder
 
 
 class CameraProfiles(unittest.TestCase):
+    def test_camera_options(self):
+        # 固定 10 月 7 日参数基线，避免将左腕覆盖项误用为右腕或退回自动曝光。
+        for path in ("config/collection_v2.yaml", "config/rotating_red_square_v2/cw_fast.yaml",
+                     "config/camera_test_v2/30hz_to_30hz.yaml"):
+            args = get_arguments(["--config", path])
+            cfg = configuration(args)
+            self.assertEqual(set(cfg["camera_overrides"]), {"front", "right"})
+            for role, module, exposure, gain, sharpness in (
+                    ("front", "rgb_camera", 150, 48, 50), ("right", "depth_module", 4000, 64, 49)):
+                request = cfg["camera_overrides"][role]
+                self.assertEqual(request["profile"], f"640x480x{args.camera_fps}")
+                params = request["ros_parameters"]
+                expected = dict(exposure=exposure, gain=gain, white_balance=4600.0, sharpness=sharpness,
+                                enable_auto_exposure=False, enable_auto_white_balance=False, contrast=50,
+                                saturation=64, gamma=300, hue=0, brightness=0, power_line_frequency=3)
+                self.assertEqual(params["color_qos"], "DEFAULT")
+                for name, value in expected.items():
+                    key = f"{module}.{name}"
+                    self.assertEqual(params[key], value)
+                    self.assertIs(type(params[key]), type(value))
+                    self.assertEqual(cfg["cameras"]["cameras"][role]["ros_parameters"][key], value)
+
+    def test_external_and_legacy_camera_options(self):
+        from collection_devices import camera_overrides
+        args = get_arguments(["--config", "config/collection_v2.yaml", "--no-start_devices",
+                              "--resolution", "", "--camera_fps", "0"])
+        self.assertEqual(configuration(args)["camera_overrides"], {})
+        legacy = get_arguments(["--task_name", "demo_right"])
+        self.assertEqual(camera_overrides(legacy, {"front": "640x480x30"}),
+                         {"front": {"profile": "640x480x30"}})
+
     def test_three_rates(self):
         paths = set()
         for fps, hz in ((30, 30), (60, 60), (60, 30)):

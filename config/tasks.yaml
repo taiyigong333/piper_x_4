@@ -59,3 +59,23 @@ rotating_red_square:
     record_raw: true
   replay:
     dataset_dir: datasets
+
+# V2 六组共用采集参数，方向、档位和注释在同名目录选择。
+rotating_red_square_v2:
+  language_instruction: "grasp the rotating red square"
+  collection:
+    schema_version: 2
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+    fix_zero: none
+    start_devices: true
+    start_on_motion: true
+    stop_on_idle: false
+    record_raw: true
+    record_raw_can: true
+    use_depth_image: false
+    resolution: "640x480"
+    camera_fps: 60
+    frame_rate: 30
+    camera_tolerance_ms: 10.0
