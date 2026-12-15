@@ -347,6 +347,8 @@ def get_arguments(argv=None):
     parser.add_argument("--zero_arm_service_timeout", type=float, help="Service timeout in seconds.")
     parser.add_argument("--zero_arm_settle_time", type=float, help="Time to wait after zeroing in seconds.")
     parser.add_argument("--schema_version", type=int, choices=(1, 2))
+    parser.add_argument("--front_exposure", type=int, help="V2 主视角手动曝光，0 沿用预设")
+    parser.add_argument("--right_exposure", type=int, help="V2 右腕手动曝光，0 沿用预设")
     parser.add_argument("--record_raw_can", action=argparse.BooleanOptionalAction)
     for key in ("camera_tolerance_ms", "joint_tolerance_ms", "pose_tolerance_ms", "flush_seconds"):
         parser.add_argument("--"+key, type=float)

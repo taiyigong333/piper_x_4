@@ -21,12 +21,21 @@ def inspect_rgb(root, name, verify_pixels):
         text = "无独立元数据"
     else:
         ts = meta["timestamp_ns"][:]
-        frames = np.asarray([json.loads(row).get("frame_number", -1)
-                             for row in meta["json_data"].asstr()[:]], dtype=np.int64)
+        # 用整段帧元数据核对实际曝光，不能只看启动请求或文件名。
+        rows = [json.loads(row) for row in meta["json_data"].asstr()[:]]
+        frames = np.asarray([row.get("frame_number", -1) for row in rows], dtype=np.int64)
         gaps = int(np.maximum(np.diff(frames)-1, 0).sum()) if len(frames)>1 and (frames>=0).all() else None
         rgb = camera["timestamp_ns"][:] if camera is not None else np.array([], dtype=np.int64)
         missing = int((~np.isin(ts, rgb)).sum())
         text = f"原始元数据 {len(ts)} 帧号缺口 {gaps} 有元数据无图 {missing}"
+        for key, label in (("actual_exposure", "曝光"), ("gain_level", "增益"), ("auto_exposure", "自动曝光")):
+            values = [row[key] for row in rows if row.get(key) is not None]
+            if values:
+                low, high = min(values), max(values)
+                value = str(low) if low == high else f"{low}~{high}"
+                text += f" {label} {value}({len(values)}/{len(rows)})"
+            else:
+                text += f" {label} 未记录"
     if verify_pixels and camera is not None:
         from piper_v2.image_codec import decode
         # 解码后逐帧按完整 RGB 内容查重，不用缩略图或有损编码比较。
@@ -81,12 +90,19 @@ def summarize(path, verify_pixels=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("datasets/camera_test_v2/640x360"))
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--exposure", action="store_true", help="检查曝光基线、A、B 三组")
     parser.add_argument("--verify-pixels", action="store_true", help="解码全部原始 RGB，按段按相机查重")
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    for case in ("30hz_to_30hz", "60hz_to_60hz", "60hz_to_30hz"):
-        folder = args.root/case
+    if args.exposure:
+        root = args.root or Path("datasets/exposure_test_v2/640x360/60hz_to_30hz")
+        cases = ("baseline", "a", "b")
+    else:
+        root = args.root or Path("datasets/camera_test_v2/640x360")
+        cases = ("30hz_to_30hz", "60hz_to_60hz", "60hz_to_30hz")
+    for case in cases:
+        folder = root/case
         paths = sorted(folder.glob("episode_*.hdf5")) + sorted((folder/"errors").glob("episode_*.hdf5"))
         if not paths:
             print(case, "尚无数据")

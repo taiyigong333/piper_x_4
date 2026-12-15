@@ -68,6 +68,9 @@ arm_hz: 0
 
 # 旧任务沿用 V1。V2 使用 config/collection_v2.yaml 显式启用。
 schema_version: 1
+# 0 表示沿用预设，不向驱动写入零曝光。
+front_exposure: 0
+right_exposure: 0
 record_raw_can: true
 camera_tolerance_ms: 10.0
 joint_tolerance_ms: 6.0

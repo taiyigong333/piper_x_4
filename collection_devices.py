@@ -40,11 +40,23 @@ def camera_overrides(args, profiles):
         preset = load_config("cameras_v2")
         for role, camera in cameras.items():
             params = preset["cameras"][role]["ros_parameters"]
-            camera["ros_parameters"] = dict(params, color_qos="DEFAULT")
+            params = dict(params, color_qos="DEFAULT")
+            # 只修改本次 launch 副本，下一次正式采集仍从原预设加载。
+            exposure = getattr(args, role + "_exposure", 0)
+            if exposure:
+                module = {"front": "rgb_camera", "right": "depth_module"}[role]
+                params[module + ".exposure"] = exposure
+                params[module + ".enable_auto_exposure"] = False
+            camera["ros_parameters"] = params
     return cameras
 
 
 def validate_devices(parser, args):
+    exposures = (getattr(args, "front_exposure", 0), getattr(args, "right_exposure", 0))
+    if min(exposures) < 0:
+        parser.error("曝光覆盖值必须为正，0 表示沿用预设")
+    if any(exposures) and (args.schema_version != 2 or not args.start_devices):
+        parser.error("曝光覆盖仅适用于 V2 自动启动的相机")
     if args.resolution and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", args.resolution):
         parser.error("--resolution 格式应为 宽x高，例如 640x480")
     if min(args.arm_hz, args.camera_fps) < 0:

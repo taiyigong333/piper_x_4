@@ -46,6 +46,46 @@ class CameraProfiles(unittest.TestCase):
         self.assertEqual(camera_overrides(legacy, {"front": "640x480x30"}),
                          {"front": {"profile": "640x480x30"}})
 
+    def test_exposure_profiles(self):
+        normal = get_arguments(["--config", "config/rotating_red_square_v2/cw_slow.yaml"])
+        reference = configuration(normal)["camera_overrides"]
+        for case, front, right in (("baseline", 150, 4000), ("a", 75, 4000), ("b", 50, 2000)):
+            with self.subTest(case=case):
+                args = get_arguments(["--config", f"config/exposure_test_v2/{case}.yaml"])
+                cfg = configuration(args)
+                self.assertEqual((args.schema_version, args.frame_rate, args.camera_fps), (2, 30, 60))
+                self.assertEqual(episode_directory(args), Path(
+                    f"datasets/exposure_test_v2/640x360/60hz_to_30hz/{case}").resolve())
+                for role, module, value in (("front", "rgb_camera", front), ("right", "depth_module", right)):
+                    item = cfg["camera_overrides"][role]
+                    self.assertEqual(item["profile"], "640x360x60")
+                    expected = reference[role]["ros_parameters"].copy()
+                    expected[module+".exposure"] = value
+                    self.assertEqual(item["ros_parameters"], expected)
+                    self.assertEqual(cfg["cameras"]["cameras"][role]["ros_parameters"][module+".exposure"], value)
+        self.assertEqual(configuration(normal)["camera_overrides"], reference)
+
+    def test_exposure_guard(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for options in (["--task_name", "demo_right", "--front_exposure", "75"],
+                        ["--config", "config/collection_v2.yaml", "--right_exposure", "-1"],
+                        ["--config", "config/exposure_test_v2/a.yaml", "--no-start_devices",
+                         "--camera_fps", "0", "--resolution", ""]):
+            with redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit):
+                get_arguments(options)
+            self.assertIn("曝光", err.getvalue())
+
+    def test_exposure_metadata(self):
+        from collect_data.compare_camera_v2 import inspect_rgb
+        with h5py.File("metadata.h5", "w", driver="core", backing_store=False) as f:
+            meta = f.create_group("raw/metadata/cam_high")
+            meta["timestamp_ns"] = [1, 2, 3]
+            meta["json_data"] = ['{"actual_exposure":75}', '{"actual_exposure":76}', '{}']
+            summary = inspect_rgb(f, "cam_high", False)
+            self.assertIn("曝光 75~76(2/3)", summary)
+            self.assertIn("增益 未记录", summary)
+
     def test_three_rates(self):
         paths = set()
         for fps, hz in ((30, 30), (60, 60), (60, 30)):

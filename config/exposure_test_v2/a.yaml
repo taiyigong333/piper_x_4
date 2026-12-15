@@ -1,0 +1,7 @@
+# 公共档位见 config/tasks.yaml。数值单位分别沿用对应相机驱动。
+schema_version: 2
+task_name: exposure_test_v2
+subdir: "640x360/60hz_to_30hz/a"
+comment: "曝光方案 A，主视角 75，右腕 4000"
+front_exposure: 75
+right_exposure: 4000

@@ -79,3 +79,22 @@ rotating_red_square_v2:
     camera_fps: 60
     frame_rate: 30
     camera_tolerance_ms: 10.0
+
+# 曝光测试与正式数据分开编号，不使用正式任务指令。
+exposure_test_v2:
+  collection:
+    schema_version: 2
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+    fix_zero: none
+    start_devices: true
+    start_on_motion: true
+    stop_on_idle: false
+    record_raw: true
+    record_raw_can: true
+    use_depth_image: false
+    resolution: "640x360"
+    camera_fps: 60
+    frame_rate: 30
+    camera_tolerance_ms: 10.0
