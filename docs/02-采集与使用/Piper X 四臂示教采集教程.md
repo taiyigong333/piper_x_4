@@ -32,20 +32,9 @@ source scripts/ros_env.sh
 ip -brief link show type can
 ```
 
-确认接口 UP，按同一观察方向核对转盘。每次只选一条命令，程序自动启动设备。
+确认 `can1` 为 UP。先在转盘上设好方向和速度，再按[六组正式采集命令与换组步骤](数据采集.md#v2-旋转红方块正式采集)选择一条命令。顺时针为 `cw`，逆时针为 `ccw`。10、20、30°/s 分别对应 `slow`、`medium`、`fast`，每圈 36、18、12 秒。程序不控制转盘。
 
-|方向|速度|启动命令|
-|---|---|---|
-|顺时针|10°/s|`python collect_data/collect_data.py --config config/v2/rotating_red_square/cw_slow.yaml`|
-|顺时针|20°/s|`python collect_data/collect_data.py --config config/v2/rotating_red_square/cw_medium.yaml`|
-|顺时针|30°/s|`python collect_data/collect_data.py --config config/v2/rotating_red_square/cw_fast.yaml`|
-|逆时针|10°/s|`python collect_data/collect_data.py --config config/v2/rotating_red_square/ccw_slow.yaml`|
-|逆时针|20°/s|`python collect_data/collect_data.py --config config/v2/rotating_red_square/ccw_medium.yaml`|
-|逆时针|30°/s|`python collect_data/collect_data.py --config config/v2/rotating_red_square/ccw_fast.yaml`|
-
-回车准备，主臂关节或夹爪变化后起录，静止不自动结束。空格停止，待写盘完成按 s 保存或 q 丢弃。看到“已保存”后回车继续同组，或 Ctrl+C 退出，等设备关闭再换组。保存期间不要用 Ctrl+C 代替停止。各组独立编号，输出 `datasets/rotating_red_square_v2/<cw或ccw>/<slow、medium或fast>/episode_N.hdf5`，与 V1 和频率测试分开。
-
-首条顺时针低速数据可用 `python collect_data/check_v2.py datasets/rotating_red_square_v2/cw/slow/episode_0.hdf5 --verify-images` 复核。
+回车准备，移动主臂或夹爪触发，空格停止，按 `s` 保存或 `q` 丢弃。看到“已保存”后回车继续同组。换组时按 Ctrl+C 退出，等待设备关闭后再调转盘和切换配置。六组在 `datasets/rotating_red_square_v2/` 下分别编号。
 
 **图像空点**。每个网格点先选容差内最近的图像。两个点选到同一张时，时间差较小者保留，另一点标为无效，原图仍在。60 Hz 网格每秒需要 60 张，实测主视角 59.52 Hz，平均约 2.08 秒少一个匹配。30 Hz 网格约每 33.33 ms 选一次图，通常有两张候选。边界或断流仍可能缺图。
 
