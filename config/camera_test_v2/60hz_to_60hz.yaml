@@ -2,8 +2,8 @@
 schema_version: 2
 task_name: camera_test_v2
 dataset_dir: datasets
-subdir: "640x480/60hz_to_60hz"
-comment: "右侧双相机 640x480，RGB 请求 60 Hz，独立时间网格 60 Hz"
+subdir: "640x360/60hz_to_60hz"
+comment: "右侧双相机 640x360，RGB 请求 60 Hz，独立时间网格 60 Hz"
 side: right
 restore_before_recording: false
 fix_zero: none
@@ -13,7 +13,7 @@ stop_on_idle: false
 record_raw: true
 record_raw_can: true
 use_depth_image: false
-resolution: "640x480"
+resolution: "640x360"
 camera_fps: 60
 frame_rate: 60
 camera_tolerance_ms: 10.0

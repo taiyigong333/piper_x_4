@@ -23,7 +23,7 @@ class RotationV2(unittest.TestCase):
                     self.assertEqual((a.schema_version, a.side, a.camera_names),
                                      (2, "right", ["cam_high", "cam_right_wrist"]))
                     self.assertEqual((a.resolution, a.camera_fps, a.frame_rate, a.camera_tolerance_ms),
-                                     ("640x480", 60, 30, 10.0))
+                                     ("640x360", 60, 30, 10.0))
                     self.assertTrue(a.start_devices and a.start_on_motion and a.record_raw_can)
                     self.assertFalse(a.stop_on_idle)
 

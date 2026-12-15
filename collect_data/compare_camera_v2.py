@@ -81,7 +81,7 @@ def summarize(path, verify_pixels=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("datasets/camera_test_v2/640x480"))
+    parser.add_argument("--root", type=Path, default=Path("datasets/camera_test_v2/640x360"))
     parser.add_argument("--verify-pixels", action="store_true", help="解码全部原始 RGB，按段按相机查重")
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

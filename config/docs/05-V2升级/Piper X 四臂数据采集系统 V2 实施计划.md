@@ -289,7 +289,7 @@ flowchart TD
 
 ### 5.2 已实施的配置
 
-正式分组共用 `config/tasks.yaml` 中的 `rotating_red_square_v2.collection`。主视角及右腕 640×480、60 FPS，独立网格 30 Hz，图像容差 10 ms，图像无损 Zstd 压缩。完整启动命令见[采集教程](../02-采集与使用/Piper%20X%20四臂示教采集教程.md#v2-旋转红方块正式采集)。
+正式分组共用 `config/tasks.yaml` 中的 `rotating_red_square_v2.collection`。主视角及右腕 640×360、60 FPS，独立网格 30 Hz，图像容差 10 ms，图像无损 Zstd 压缩。完整启动命令见[采集教程](../02-采集与使用/Piper%20X%20四臂示教采集教程.md#v2-旋转红方块正式采集)。
 
 [e9549ec](https://github.com/taiyigong333/piper_x_4/commit/e9549ec05882716594366eff6cf5adf9da771d33) 将成像预设与任务档位分开，见[双相机实机回读](../04-测试与验证/实测记录/2026-12-14_V2相机参数复核.md)。检查新曝光效果使用 `config/camera_test_v2/60hz_to_30hz.yaml`。旧批次与新批次可能共用目录，按实际保存路径及帧元数据区分。
 
@@ -386,7 +386,7 @@ flowchart TD
 
 ### 7.1 当前执行方案（2026-12-14）
 
-- [正式采集与分组导出](../02-采集与使用/Piper%20X%20四臂示教采集教程.md#v2-旋转红方块正式采集) 使用 `config/rotating_red_square_v2/`。右侧 can1，主视角和右腕 RGB 各 640×480、60 Hz，30 Hz 固定网格，图像容差 10 ms。顺、逆时针各 10、20、30°/s，现场设置转盘。输出 `datasets/rotating_red_square_v2/<方向>/<速度>/`。双臂 V2 暂缓。
+- [正式采集与分组导出](../02-采集与使用/Piper%20X%20四臂示教采集教程.md#v2-旋转红方块正式采集) 使用 `config/rotating_red_square_v2/`。右侧 can1，主视角和右腕 RGB 各 640×360、60 Hz，30 Hz 固定网格，图像容差 10 ms。顺、逆时针各 10、20、30°/s，现场设置转盘。输出 `datasets/rotating_red_square_v2/<方向>/<速度>/`。双臂 V2 暂缓。
 - `config/camera_test_v2/` 用于三档对照。通用 `config/collection_v2.yaml` 默认与 60→30 测试共用目录。旧任务保留 V1。
 - [六段复核](../04-测试与验证/实测记录/2026-12-14_可靠传输后六段复核.md) 后确认允许当前跨周期快照，不按子帧跨度追加过滤。保留原始 CAN、主臂关节与夹爪独立因果保持、下一网格动作、从臂直接反馈和 FK。导出按有效掩码拆分连续段，禁止跨缺口拼接。
 

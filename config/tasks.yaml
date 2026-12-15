@@ -75,7 +75,7 @@ rotating_red_square_v2:
     record_raw: true
     record_raw_can: true
     use_depth_image: false
-    resolution: "640x480"
+    resolution: "640x360"
     camera_fps: 60
     frame_rate: 30
     camera_tolerance_ms: 10.0

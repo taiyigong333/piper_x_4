@@ -1,5 +1,7 @@
 # Piper X 四臂示教采集教程
 
+2026-12-15 起 V2 默认 640×360。见[视场实测与动态模糊对比](../04-测试与验证/实测记录/2026-12-15_640x360视场与动态模糊.md)。正式六组路径不变，三档测试写入 `datasets/camera_test_v2/640x360/`。旧数据仍在 `640x480/`，对比旧档时显式传入 `--root datasets/camera_test_v2/640x480`。
+
 适用于 `piperx` 工位的 Ubuntu 22.04、ROS 2 Humble 和 piper-aio 移植版。左主和左从共用一路 CAN，右主和右从共用另一路 CAN。主臂直接给同侧从臂发目标，电脑可录左侧、右侧或双侧 HDF5，保存主臂目标、从臂反馈和对应相机图像。截至 2026 年 11 月 30 日，三台相机已识别，右侧共线跟随有历史实测，工位当前仅枚举到右侧 can1；左侧和双侧机械臂实录待 can0 接入后验收。[项目迁移计划](../05-V2升级/piper-aio%20ROS%202%20Humble%20迁移实施计划.md)
 
 ## 右侧 V2 快速开始 · 2026-12-14
@@ -8,7 +10,7 @@
 
 ### 快速试拍 60→30 Hz
 
-在 Mac 终端执行下方命令。回车准备，移动主臂或夹爪触发，空格停止，按 s 保存。记下“已保存”后的文件名，回到准备界面再按 Ctrl+C。查看器中选 `camera_test_v2/640x480/60hz_to_30hz` 和刚保存的编号。
+在 Mac 终端执行下方命令。回车准备，移动主臂或夹爪触发，空格停止，按 s 保存。记下“已保存”后的文件名，回到准备界面再按 Ctrl+C。查看器中选 `camera_test_v2/640x360/60hz_to_30hz` 和刚保存的编号。
 
 ```bash
 ssh -t piperx 'cd /home/cv/gcj/new/projectt/data_collect/code && source scripts/ros_env.sh && python collect_data/collect_data.py --config config/camera_test_v2/60hz_to_30hz.yaml'
@@ -16,11 +18,11 @@ ssh -t piperx 'cd /home/cv/gcj/new/projectt/data_collect/code && source scripts/
 
 ### V2 旋转红方块正式采集
 
-V2 自动启动相机时使用 `config/cameras_v2.yaml`。它保存了 `d405_d435i_2026_10_7.json` 的成像选项，主视角曝光 150、增益 48、锐度 50，右腕曝光 4000、增益 64、锐度 49。两路白平衡 4600，自动曝光和自动白平衡均关闭。正式档位仍为 640×480、60→30 Hz。旧实录的右腕使用自动曝光，比较亮度时请区分批次。手动启动外部节点时需自行应用这些参数。
+V2 自动启动相机时使用 `config/cameras_v2.yaml`。它保存了 `d405_d435i_2026_10_7.json` 的成像选项，主视角曝光 150、增益 48、锐度 50，右腕曝光 4000、增益 64、锐度 49。两路白平衡 4600，自动曝光和自动白平衡均关闭。正式档位为 640×360、60→30 Hz。旧实录的右腕使用自动曝光，比较亮度时请区分批次。手动启动外部节点时需自行应用这些参数。
 
 六组的公共采集参数和语言指令统一维护在 `config/tasks.yaml` 的 `rotating_red_square_v2` 下。分组 YAML 只需选择任务、目录、版本和注释。
 
-在 piperx 上使用右侧 can1、主视角和右腕。两路 RGB 均为 640×480、60 Hz，固定网格 30 Hz，匹配容差 10 ms。保留原始 CAN。转盘请在现场设置，以下配置只记录条件。六组共用训练指令 `grasp the rotating red square`。
+在 piperx 上使用右侧 can1、主视角和右腕。两路 RGB 均为 640×360、60 Hz，固定网格 30 Hz，匹配容差 10 ms。保留原始 CAN。转盘请在现场设置，以下配置只记录条件。六组共用训练指令 `grasp the rotating red square`。
 
 ```bash
 cd /home/cv/gcj/new/projectt/data_collect/code
@@ -55,7 +57,7 @@ ip -brief link show type can
 ssh -t -L 8765:127.0.0.1:8765 piperx 'cd /home/cv/gcj/new/projectt/data_collect/code && source scripts/ros_env.sh && python collect_data/view_episodes.py --root datasets'
 ```
 
-- 在任务列表选 `camera_test_v2/640x480/60hz_to_30hz` 查看测试段。正式录制后选 `rotating_red_square_v2/cw/slow` 等分组，再选 `episode_N.hdf5`。支持已完成对齐的 V2 HDF5，LeRobot v2.1 目录另用回读脚本。
+- 在任务列表选 `camera_test_v2/640x360/60hz_to_30hz` 查看测试段。正式录制后选 `rotating_red_square_v2/cw/slow` 等分组，再选 `episode_N.hdf5`。支持已完成对齐的 V2 HDF5，LeRobot v2.1 目录另用回读脚本。
 - 60→30 按 30 Hz 网格回看。N 个网格点展示 N−1 行，每行包含当前主视角、右腕、从臂反馈、同帧主臂目标与下一网格动作。时间偏差为图像时间减网格时间。主臂停发时关节和夹爪分别保持已有目标。
 - 橙色标记可用“下一处异常”定位。某路无匹配图像时显示 `MISSING`，另一路仍可查看。训练对无效也可能由状态或位姿缺失引起。占位图仅用于预览，训练不会使用。
 - “高频机械臂数据”展示各流的频率、间隔及样本统计。相邻图像查重仅比较网格选中的相邻有效图像。若需复核频率测试目录的原始 RGB，登录工位加载 ROS 环境后运行 `python collect_data/compare_camera_v2.py --verify-pixels`。
@@ -89,7 +91,7 @@ scripts/lerobot_python.sh convert_data/check_lerobot_v21.py "$out" --full
 在 piperx 项目根目录加载 `source scripts/ros_env.sh`，将示例路径替换为要查的已保存文件。命令只读 HDF5，无需连接设备。
 
 ```bash
-python - datasets/camera_test_v2/640x480/60hz_to_30hz/episode_0.hdf5 <<'PY'
+python - datasets/camera_test_v2/640x360/60hz_to_30hz/episode_0.hdf5 <<'PY'
 import json
 import sys
 import h5py
@@ -119,7 +121,7 @@ PY
 
 右侧 V2 固定使用 can1，序列号 0033001F4648570220393831 仅用于核对身份，不自动切换接口。缺失时终端和 collector.log 均显示具体错误和现有接口状态。用 `ip -s -details link show type can` 检查 UP、1 Mbps 和 RX packets 是否增长。若持续为零，先核对两臂供电和 CAN 共线连接。
 
-主视角和右腕均请求 640×480 RGB。第一项为每路图像请求频率，第二项为从运动起点独立生成的训练网格频率。右侧机械臂发布频率仍继承现场配置。先按第 1 节检查 can1 和相机，默认自动启动设备，勿重复启动。每次只运行一条，结束一档后 Ctrl+C 退出，等设备节点关闭再换档。
+主视角和右腕均请求 640×360 RGB。第一项为每路图像请求频率，第二项为从运动起点独立生成的训练网格频率。右侧机械臂发布频率仍继承现场配置。先按第 1 节检查 can1 和相机，默认自动启动设备，勿重复启动。每次只运行一条，结束一档后 Ctrl+C 退出，等设备节点关闭再换档。
 
 ```bash
 cd /home/cv/gcj/new/projectt/data_collect/code
@@ -137,11 +139,11 @@ python collect_data/collect_data.py --config config/camera_test_v2/60hz_to_30hz.
 
 回车准备，主臂或夹爪运动后开始计时，空格结束，s 保存，q 丢弃。建议每档录 3 段，每段约 30 秒，重复相同的移动、停顿、夹爪开合和恢复动作。静止测试可加 --no-start_on_motion，但主臂没有有效广播时不会生成有效动作。
 
-输出在 datasets/camera_test_v2/640x480/ 下，子目录与 YAML 同名去掉扩展名。C 与原 config/collection_v2.yaml 共用目录，自动追加编号，比较时注意区分既有文件。测试配置没有预设训练指令。
+输出在 datasets/camera_test_v2/640x360/ 下，子目录与 YAML 同名去掉扩展名。C 与原 config/collection_v2.yaml 共用目录，自动追加编号，比较时注意区分既有文件。测试配置没有预设训练指令。
 
 ```bash
 python collect_data/compare_camera_v2.py
-python collect_data/check_v2.py datasets/camera_test_v2/640x480/60hz_to_60hz/episode_0.hdf5 --verify-images
+python collect_data/check_v2.py datasets/camera_test_v2/640x360/60hz_to_60hz/episode_0.hdf5 --verify-images
 ```
 
 - 对比两路实测 fps、帧间隔、接收与写入数、异常时间、帧号缺口、匹配率和两种动作的有效对数。30 Hz 与 60 Hz 的期望帧间隔各约 33.33 和 16.67 ms。元数据不全时帧号缺口不能断定为设备掉帧，None 表示无法判断。
@@ -150,7 +152,7 @@ python collect_data/check_v2.py datasets/camera_test_v2/640x480/60hz_to_60hz/epi
 
 ### 右侧双相机录制与导出
 
-在 piperx 工位先核对右侧 CAN 接口、主视角 D435i 和右腕 D405。下面的 V2 配置会一并启动右侧只读 mode 0 和两台相机，已有同名节点时不要重复启动。示例任务为抓取旋转红方块，其他任务请一起修改分组路径和指令。原始图像请求 640×480、每路 60 Hz，训练网格 30 Hz。
+在 piperx 工位先核对右侧 CAN 接口、主视角 D435i 和右腕 D405。下面的 V2 配置会一并启动右侧只读 mode 0 和两台相机，已有同名节点时不要重复启动。示例任务为抓取旋转红方块，其他任务请一起修改分组路径和指令。原始图像请求 640×360、每路 60 Hz，训练网格 30 Hz。
 
 ```bash
 cd /home/cv/gcj/new/projectt/data_collect/code
@@ -227,7 +229,7 @@ arms:
     firmware: v189
 ```
 
-`config/local/cameras.yaml` 示例。三台已在仓库中绑定，下列为当前设备值。基础 RGB 档位为 640×480、30 FPS，正式 V2 任务覆盖为 60 FPS。
+`config/local/cameras.yaml` 示例。三台已在仓库中绑定，下列为当前设备值。基础 RGB 档位为 640×480、30 FPS，正式 V2 任务覆盖为 640×360、60 FPS。
 
 ```yaml
 cameras:

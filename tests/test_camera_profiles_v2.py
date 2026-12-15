@@ -25,7 +25,7 @@ class CameraProfiles(unittest.TestCase):
             for role, module, exposure, gain, sharpness in (
                     ("front", "rgb_camera", 150, 48, 50), ("right", "depth_module", 4000, 64, 49)):
                 request = cfg["camera_overrides"][role]
-                self.assertEqual(request["profile"], f"640x480x{args.camera_fps}")
+                self.assertEqual(request["profile"], f"640x360x{args.camera_fps}")
                 params = request["ros_parameters"]
                 expected = dict(exposure=exposure, gain=gain, white_balance=4600.0, sharpness=sharpness,
                                 enable_auto_exposure=False, enable_auto_white_balance=False, contrast=50,
@@ -55,9 +55,10 @@ class CameraProfiles(unittest.TestCase):
                 cfg = configuration(args)
                 self.assertEqual((args.schema_version, args.side, args.camera_fps, args.frame_rate),
                                  (2, "right", fps, hz))
-                self.assertEqual(cfg["requested"][0], dict(front=f"640x480x{fps}", right=f"640x480x{fps}"))
+                self.assertEqual(cfg["requested"][0], dict(front=f"640x360x{fps}", right=f"640x360x{fps}"))
                 self.assertTrue(args.start_on_motion and args.start_devices and args.record_raw_can)
                 self.assertEqual(episode_directory(args).name, key)
+                self.assertEqual(episode_directory(args).parent.name, "640x360")
                 paths.add(episode_directory(args))
                 path = Path(folder)/"episode_0.hdf5"
                 writer = Recorder(path, cfg, 2, 120, 1)
