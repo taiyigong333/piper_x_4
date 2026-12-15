@@ -24,7 +24,7 @@ class TestV2(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)/"episode_0.hdf5"
-        self.args = get_arguments(["--config", "config/collection_v2.yaml"])
+        self.args = get_arguments(["--config", "config/v2/collection.yaml"])
         self.rgb = np.arange(60, dtype=np.uint8).reshape(4, 5, 3)
 
     def sample(self, late=False, fault=False):
@@ -84,7 +84,7 @@ class TestV2(unittest.TestCase):
     def test_side_guard(self):
         for side in ("left", "both"):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                get_arguments(["--config", "config/collection_v2.yaml", "--side", side])
+                get_arguments(["--config", "config/v2/collection.yaml", "--side", side])
 
     def test_fault(self):
         self.sample(fault=True)

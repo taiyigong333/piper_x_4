@@ -1,0 +1,5 @@
+# 公共参数见 config/defaults/tasks.yaml 的 rotating_red_square_v2。转盘由现场设置。
+schema_version: 2
+task_name: rotating_red_square_v2
+subdir: "ccw/medium"
+comment: "逆时针，中速，20°/s"

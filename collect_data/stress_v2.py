@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--directory", default=".")
     opts = parser.parse_args()
-    cfg = configuration(get_arguments(["--config", "config/collection_v2.yaml"]))
+    cfg = configuration(get_arguments(["--config", "config/v2/collection.yaml"]))
     with h5py.File(opts.source) as f:
         frames = [d[i] for d in f["observations/images"].values()
                   for i in np.linspace(0, len(d)-1, 48, dtype=int)]

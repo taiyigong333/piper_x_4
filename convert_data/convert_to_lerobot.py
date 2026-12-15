@@ -424,7 +424,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path, help="Override config/conversion.yaml.")
+    parser.add_argument("--config", type=Path, help="Override config/defaults/conversion.yaml.")
     parser.add_argument(
         "--src_path",
         type=str,

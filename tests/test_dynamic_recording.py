@@ -64,7 +64,7 @@ class DynamicRecordingTest(unittest.TestCase):
 
         self.assertFalse(self.op.args.camera_diagnostics)
         for hz in (30, 60):
-            args = get_arguments(["--config", f"config/camera_test/{hz}hz.yaml"])
+            args = get_arguments(["--config", f"config/v1/camera_test/{hz}hz.yaml"])
             self.assertEqual(device_settings(args)[0], dict.fromkeys(("front", "right"), f"640x480x{hz}"))
             self.assertEqual(args.frame_rate, hz)
             self.assertTrue(args.start_devices)
@@ -211,7 +211,7 @@ class DynamicRecordingTest(unittest.TestCase):
             load_hdf5(str(Path(saved).parent), "episode_0")
 
     def test_motion_gate_and_partial_pause(self):
-        self.op.args = get_arguments(["--config", "config/camera_test/60hz.yaml"])
+        self.op.args = get_arguments(["--config", "config/v1/camera_test/60hz.yaml"])
         self.op.reset(start_ns=10**9)
         self.send(10**9, ["leader_arm_right"])
         self.send(1010000000, value=.1)

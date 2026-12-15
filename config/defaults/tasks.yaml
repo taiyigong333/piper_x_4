@@ -1,0 +1,100 @@
+# 按任务名保存配置。collection 和 replay 可覆盖同名流程 YAML 中的选项。
+shared_defaults:
+  default_left0: &default_left0 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1]
+  default_right0: &default_right0 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1]
+
+towel:
+  collection: {}
+  replay: {}
+  language_instruction: "Fold the towel."
+  left0: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1]
+  right0: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1]
+  action_postprocess:
+    left_gripper:
+      - when: below
+        threshold: 0.02
+        set: 0.0
+    right_gripper:
+      - when: below
+        threshold: 0.02
+        set: 0.0
+
+demo_left:
+  collection:
+    dataset_dir: datasets
+    side: left
+    restore_before_recording: false
+  replay:
+    dataset_dir: datasets
+
+demo_right:
+  collection:
+    start_on_motion: true
+    keep_leader_pauses: true
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+  replay:
+    dataset_dir: datasets
+
+demo:
+  collection:
+    dataset_dir: datasets
+    side: both
+    restore_before_recording: false
+  replay:
+    dataset_dir: datasets
+
+# 六组共用训练指令。方向和转速标签分别由 config/v1/rotating_red_square/ 选择。
+rotating_red_square:
+  language_instruction: "grasp the rotating red square"
+  collection:
+    start_on_motion: true
+    keep_leader_pauses: true
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+    fix_zero: none
+    stop_on_idle: false
+    record_raw: true
+  replay:
+    dataset_dir: datasets
+
+# V2 六组共用采集参数，方向、档位和注释在同名目录选择。
+rotating_red_square_v2:
+  language_instruction: "grasp the rotating red square"
+  collection:
+    schema_version: 2
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+    fix_zero: none
+    start_devices: true
+    start_on_motion: true
+    stop_on_idle: false
+    record_raw: true
+    record_raw_can: true
+    use_depth_image: false
+    resolution: "640x360"
+    camera_fps: 60
+    frame_rate: 30
+    camera_tolerance_ms: 10.0
+
+# 曝光测试与正式数据分开编号，不使用正式任务指令。
+exposure_test_v2:
+  collection:
+    schema_version: 2
+    dataset_dir: datasets
+    side: right
+    restore_before_recording: false
+    fix_zero: none
+    start_devices: true
+    start_on_motion: true
+    stop_on_idle: false
+    record_raw: true
+    record_raw_can: true
+    use_depth_image: false
+    resolution: "640x360"
+    camera_fps: 60
+    frame_rate: 30
+    camera_tolerance_ms: 10.0

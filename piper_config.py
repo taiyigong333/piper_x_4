@@ -46,14 +46,56 @@ def read_mapping(path):
     return data
 
 
+# 旧版采集命令按首段映射到新目录，避免维护两套 YAML。
+_CONFIG_PATHS = {
+    "arms.yaml": "devices/arms.yaml",
+    "cameras.yaml": "devices/cameras.yaml",
+    "cameras_v2.yaml": "devices/cameras_v2.yaml",
+    "collection.yaml": "defaults/collection.yaml",
+    "tasks.yaml": "defaults/tasks.yaml",
+    "replay.yaml": "defaults/replay.yaml",
+    "conversion.yaml": "defaults/conversion.yaml",
+    "collection_v2.yaml": "v2/collection.yaml",
+    "camera_test": "v1/camera_test",
+    "rotating_red_square": "v1/rotating_red_square",
+    "camera_test_v2": "v2/camera_test",
+    "exposure_test_v2": "v2/exposure_test",
+    "rotating_red_square_v2": "v2/rotating_red_square",
+}
+
+
+def _config_path(directory, relative):
+    mapped = _CONFIG_PATHS.get(relative.parts[0]) if relative.parts else None
+    if mapped:
+        candidate = directory / mapped / Path(*relative.parts[1:])
+        if candidate.is_file():
+            return candidate
+    # 兼容通过 PIPER_CONFIG_DIR 指定的旧版平铺配置目录。
+    return directory / relative
+
+
+def _explicit_config(path, directory):
+    path = Path(path).expanduser()
+    if path.exists():
+        return path
+    # 仅替换项目配置目录下的旧路径，外部文件拼写有误时仍报原路径。
+    for root in (directory, Path(__file__).resolve().parent / "config"):
+        try:
+            relative = path.resolve().relative_to(root.resolve())
+        except ValueError:
+            continue
+        return _config_path(root, relative)
+    return path
+
+
 def load_config(name, explicit_path=None):
     directory = config_directory()
-    base = read_mapping(directory / f"{name}.yaml")
+    base = read_mapping(_config_path(directory, Path(f"{name}.yaml")))
     local = directory / "local" / f"{name}.yaml"
     if local.is_file():
         base = merge_config(base, read_mapping(local))
     if explicit_path:
-        base = merge_config(base, read_mapping(Path(explicit_path).expanduser()))
+        base = merge_config(base, read_mapping(_explicit_config(explicit_path, directory)))
     return base
 
 

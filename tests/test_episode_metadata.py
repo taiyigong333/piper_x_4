@@ -25,7 +25,7 @@ class MetadataTest(unittest.TestCase):
         self.base = Path(tmp.name)
         source = Path(__file__).resolve().parents[1] / "config"
         for name in ["collection.yaml", "replay.yaml"]:
-            shutil.copy(source/name, self.base/name)
+            shutil.copy(source/"defaults"/name, self.base/name)
         (self.base/"tasks.yaml").write_text("""
 pick:
   language_instruction: "移动木块"

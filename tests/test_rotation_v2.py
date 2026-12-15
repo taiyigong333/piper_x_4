@@ -14,7 +14,7 @@ class RotationV2(unittest.TestCase):
         for direction, label in (("cw", "顺时针"), ("ccw", "逆时针")):
             for speed, level, rate in (("slow", "低", 10), ("medium", "中", 20), ("fast", "高", 30)):
                 with self.subTest(direction=direction, speed=speed):
-                    path = f"config/rotating_red_square_v2/{direction}_{speed}.yaml"
+                    path = f"config/v2/rotating_red_square/{direction}_{speed}.yaml"
                     a = get_arguments(["--config", path])
                     self.assertEqual(episode_directory(a), Path(
                         f"datasets/rotating_red_square_v2/{direction}/{speed}").resolve())
@@ -28,7 +28,7 @@ class RotationV2(unittest.TestCase):
                     self.assertFalse(a.stop_on_idle)
 
     def test_keyboard_interrupt_order(self):
-        args = get_arguments(["--config", "config/rotating_red_square_v2/cw_slow.yaml"])
+        args = get_arguments(["--config", "config/v2/rotating_red_square/cw_slow.yaml"])
         keys, events = Mock(), []
         keys.wait_for_key.side_effect = KeyboardInterrupt
         with patch.object(v2, "rclpy") as ros, patch.object(v2, "BackgroundExecutor") as executor, \

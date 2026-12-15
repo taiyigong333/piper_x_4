@@ -17,8 +17,8 @@ from piper_v2.raw_recorder import Recorder
 class CameraProfiles(unittest.TestCase):
     def test_camera_options(self):
         # 固定 10 月 7 日参数基线，避免将左腕覆盖项误用为右腕或退回自动曝光。
-        for path in ("config/collection_v2.yaml", "config/rotating_red_square_v2/cw_fast.yaml",
-                     "config/camera_test_v2/30hz_to_30hz.yaml"):
+        for path in ("config/v2/collection.yaml", "config/v2/rotating_red_square/cw_fast.yaml",
+                     "config/v2/camera_test/30hz_to_30hz.yaml"):
             args = get_arguments(["--config", path])
             cfg = configuration(args)
             self.assertEqual(set(cfg["camera_overrides"]), {"front", "right"})
@@ -39,7 +39,7 @@ class CameraProfiles(unittest.TestCase):
 
     def test_external_and_legacy_camera_options(self):
         from collection_devices import camera_overrides
-        args = get_arguments(["--config", "config/collection_v2.yaml", "--no-start_devices",
+        args = get_arguments(["--config", "config/v2/collection.yaml", "--no-start_devices",
                               "--resolution", "", "--camera_fps", "0"])
         self.assertEqual(configuration(args)["camera_overrides"], {})
         legacy = get_arguments(["--task_name", "demo_right"])
@@ -47,11 +47,11 @@ class CameraProfiles(unittest.TestCase):
                          {"front": {"profile": "640x480x30"}})
 
     def test_exposure_profiles(self):
-        normal = get_arguments(["--config", "config/rotating_red_square_v2/cw_slow.yaml"])
+        normal = get_arguments(["--config", "config/v2/rotating_red_square/cw_slow.yaml"])
         reference = configuration(normal)["camera_overrides"]
         for case, front, right in (("baseline", 150, 4000), ("a", 75, 4000), ("b", 50, 2000)):
             with self.subTest(case=case):
-                args = get_arguments(["--config", f"config/exposure_test_v2/{case}.yaml"])
+                args = get_arguments(["--config", f"config/v2/exposure_test/{case}.yaml"])
                 cfg = configuration(args)
                 self.assertEqual((args.schema_version, args.frame_rate, args.camera_fps), (2, 30, 60))
                 self.assertEqual(episode_directory(args), Path(
@@ -69,8 +69,8 @@ class CameraProfiles(unittest.TestCase):
         from contextlib import redirect_stderr
         from io import StringIO
         for options in (["--task_name", "demo_right", "--front_exposure", "75"],
-                        ["--config", "config/collection_v2.yaml", "--right_exposure", "-1"],
-                        ["--config", "config/exposure_test_v2/a.yaml", "--no-start_devices",
+                        ["--config", "config/v2/collection.yaml", "--right_exposure", "-1"],
+                        ["--config", "config/v2/exposure_test/a.yaml", "--no-start_devices",
                          "--camera_fps", "0", "--resolution", ""]):
             with redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit):
                 get_arguments(options)
@@ -91,7 +91,7 @@ class CameraProfiles(unittest.TestCase):
         for fps, hz in ((30, 30), (60, 60), (60, 30)):
             with self.subTest(fps=fps, hz=hz), tempfile.TemporaryDirectory() as folder:
                 key = f"{fps}hz_to_{hz}hz"
-                args = get_arguments(["--config", f"config/camera_test_v2/{key}.yaml"])
+                args = get_arguments(["--config", f"config/v2/camera_test/{key}.yaml"])
                 cfg = configuration(args)
                 self.assertEqual((args.schema_version, args.side, args.camera_fps, args.frame_rate),
                                  (2, "right", fps, hz))
