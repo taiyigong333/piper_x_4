@@ -1,11 +1,11 @@
 # V2 自动启动时覆盖两路 RGB 成像选项，档位由采集任务指定。
 # 按 RealSense ROS 驱动类型保存，白平衡为浮点，自动开关为布尔值。
-source: d405_d435i_2026_10_7.json
-source_sha256: 872b876bd3de04c6e6d17b94db2e8a3ee9b27201ac06a5d110dd59848bb5ed99
+source: d405_d435i_2026_12_15_a.json
+source_sha256: 25f2dc770b7e90d0309e0486826b7621158cc260e601868627faed1360ac277c
 cameras:
   front:
     ros_parameters:
-      rgb_camera.exposure: 150
+      rgb_camera.exposure: 75
       rgb_camera.white_balance: 4600.0
       rgb_camera.enable_auto_exposure: false
       rgb_camera.enable_auto_white_balance: false

@@ -1,10 +1,13 @@
 """离线核对三个现场配置及相机相位错开时的实际对齐结果。"""
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 import h5py
 import numpy as np
+import yaml
 
 from collect_data.collect_data import get_arguments
 from collect_data.compare_camera_v2 import summarize
@@ -16,14 +19,17 @@ from piper_v2.raw_recorder import Recorder
 
 class CameraProfiles(unittest.TestCase):
     def test_camera_options(self):
-        # 固定 10 月 7 日参数基线，避免将左腕覆盖项误用为右腕或退回自动曝光。
-        for path in ("config/v2/collection.yaml", "config/v2/rotating_red_square/cw_fast.yaml",
-                     "config/v2/camera_test/30hz_to_30hz.yaml"):
+        # 通用入口、六项正式任务和三档频率测试共用 A，独立曝光对照另测。
+        root = Path("config/v2")
+        paths = [root / "collection.yaml", *root.glob("rotating_red_square/*.yaml"),
+                 *root.glob("camera_test/*.yaml")]
+        self.assertEqual(len(paths), 10)
+        for path in map(str, paths):
             args = get_arguments(["--config", path])
             cfg = configuration(args)
             self.assertEqual(set(cfg["camera_overrides"]), {"front", "right"})
             for role, module, exposure, gain, sharpness in (
-                    ("front", "rgb_camera", 150, 48, 50), ("right", "depth_module", 4000, 64, 49)):
+                    ("front", "rgb_camera", 75, 48, 50), ("right", "depth_module", 4000, 64, 49)):
                 request = cfg["camera_overrides"][role]
                 self.assertEqual(request["profile"], f"640x360x{args.camera_fps}")
                 params = request["ros_parameters"]
@@ -36,6 +42,29 @@ class CameraProfiles(unittest.TestCase):
                     self.assertEqual(params[key], value)
                     self.assertIs(type(params[key]), type(value))
                     self.assertEqual(cfg["cameras"]["cameras"][role]["ros_parameters"][key], value)
+
+    def test_a_json_matches_preset(self):
+        # 直接核对仓库预设，避免本机覆盖影响归档文件的一致性检查。
+        root = Path("config/devices")
+        preset = yaml.safe_load((root / "cameras_v2.yaml").read_text())
+        raw = (root / preset["source"]).read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), preset["source_sha256"])
+        data = json.loads(raw)
+        cameras = {c["name"]: c for c in data["cameras"]}
+        self.assertEqual(set(cameras), {"camera_front", "camera_wrist_right"})
+        for name, role in (("camera_front", "front"), ("camera_wrist_right", "right")):
+            cam, device = cameras[name], data["devices"][name]
+            params = preset["cameras"][role]["ros_parameters"]
+            options = {k.split(".")[1]: float(v) for k, v in params.items()}
+            self.assertEqual(cam["options"], options)
+            self.assertEqual(device["configured_options"], options)
+            self.assertEqual(cam["serial_number"], device["device_info"]["serial_number"])
+            for sensor in device["sensors"]:
+                for key, item in sensor["options"].items():
+                    self.assertEqual(item["value"], options[key])
+            for profile in (cam, device["streams"]["color"], device["calibration"]["color_intrinsics"]):
+                self.assertEqual((profile["width"], profile["height"]), (640, 360))
+            self.assertEqual((cam["fps"], device["streams"]["color"]["fps"]), (60, 60.0))
 
     def test_external_and_legacy_camera_options(self):
         from collection_devices import camera_overrides

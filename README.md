@@ -4,6 +4,8 @@
 
 [文档总览](docs/README.md) · [部署](docs/01-部署与设备/环境与配置.md) · [六组正式采集](docs/02-采集与使用/数据采集.md#v2-旋转红方块正式采集) · [查看与导出](docs/02-采集与使用/数据查看与转换.md#v2-数据查看器) · [测试记录](docs/04-测试与验证/README.md) · [项目交接](docs/05-V2升级/CODEX_HANDOFF.md)
 
+V2 自动启动默认使用**方案 A**，主视角曝光 75、增益 48，右腕曝光 4000、增益 64。采集前检查补光和夹爪暗部细节。[参数 JSON](config/devices/d405_d435i_2026_12_15_a.json) · [使用与核对](docs/01-部署与设备/环境与配置.md#修改相机)
+
 ## 快速开始
 
 在已部署的 piperx 工位进入仓库根目录。确认右侧 `can1` 为 UP，主从臂配对正常，两路相机空闲。以下示例自动启动采集节点，无需另开相机或机械臂进程。
@@ -33,8 +35,8 @@ python collect_data/collect_data.py --config config/v2/camera_test/60hz_to_30hz.
 │   ├── 05-V2升级/                   实施计划和当前 CODEX_HANDOFF.md
 │   ├── HANDOFF.md                  历史交接记录
 │   └── 项目说明.md                  上游项目与旧版流程参考
-├── config/                         运行时 YAML 配置
-│   ├── devices/                    arms.yaml、cameras.yaml、cameras_v2.yaml
+├── config/                         运行时 YAML 配置和相机参数归档
+│   ├── devices/                    机械臂、相机预设及方案 A 参数 JSON
 │   ├── defaults/                   collection.yaml、tasks.yaml、replay.yaml、conversion.yaml
 │   ├── v2/                         右侧双相机采集入口
 │   │   ├── collection.yaml         通用录制，与 60→30 频率测试共用默认输出
